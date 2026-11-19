@@ -1,8 +1,20 @@
 {
-  "project": "github/ethereum/go-ethereum",
-  "artifactPath": "artifact/geth",
-  "osArch": ["linux/amd64"],
-  "toolchain": { "go": "pinned per tag (build/checksums.txt)", "base": "ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 (ubuntu:24.04, gcc 13.3.0)", "note": "toolchainHash = sha256(baseImage | gcc --version | libc6-dev version | go-version | target-triple)" },
-  "reproducible": "full",
-  "notes": "Verified bit-for-bit vs the published v1.17.10 release binary (sha256 45335929…) with this exact base-image digest + gcc 13.3.0 + go1.27.3. The Go layer is already deterministic; the only variable was the CGO C compiler, frozen by the pinned base image. Agreement holds while the Ubuntu 24.04 gcc stays 13.3.0; re-pin the digest if that moves."
+	"project": "github/ethereum/go-ethereum",
+	"artifactPath": "artifact/geth",
+	"osArch": ["linux/amd64"],
+	"toolchain": {
+		"go": "pinned per tag (build/checksums.txt)",
+		"base": "ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 (ubuntu:24.04; gcc/libc6-dev from snapshot.ubuntu.com at the tag's commit time)",
+		"note": "toolchainHash = sha256(baseImage | gcc --version | libc6-dev version | go-version | target-triple)"
+	},
+	"reproducible": "full",
+	"target": "official",
+	"official": {
+		"url": "https://gethstore.blob.core.windows.net/builds/geth-linux-amd64-{version}-{commit8}.tar.gz",
+		"path": "geth-linux-amd64-{version}-{commit8}/geth"
+	},
+	"ci": {
+		"enabled": true
+	},
+	"notes": "Verified bit-for-bit vs the published v1.17.9 release binary (sha256 11a17e90…1f22b). The Go layer is deterministic; the variables are the CGO C toolchain and the statically linked glibc. The base image digest freezes the starting point, the Go version comes per tag from build/checksums.txt, and apt reads snapshot.ubuntu.com at the tag's commit time (UTC), so gcc and libc6-dev match what the release was built against. Building with the live archive instead pulled a newer libc6-dev and differed by ~518k bytes."
 }
