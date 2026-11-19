@@ -25,8 +25,9 @@
 	<footer class="border-t border-zinc-800 py-6 text-xs text-zinc-500">
 		<p>
 			An open index of independent attestations that a release builds to a given binary hash. We
-			don't run the builds and we don't vouch for them. We show where builders agree and where they
-			don't.
+			don't vouch for them. We show where builders agree and where they don't. Our own automated
+			rebuilds run in public GitHub Actions, labelled as legit.build CI and never counted as an
+			independent builder.
 		</p>
 	</footer>
 </div>

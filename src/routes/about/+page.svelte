@@ -161,9 +161,10 @@
 		<div class="rounded-xl border border-zinc-800 bg-zinc-900/30 p-5">
 			<h3 class="text-sm font-semibold text-zinc-100">The claim, not the proof</h3>
 			<p class="mt-1.5 text-sm text-zinc-400">
-				We don't run the builds and we don't vouch for them. We record independent claims and
-				surface agreement and divergence. Trust comes from many corroborating identities, not any
-				single attestation.
+				We don't vouch for the builds. We record independent claims and surface agreement and
+				divergence. Trust comes from many corroborating identities, not any single attestation. We
+				also rebuild new releases ourselves in public GitHub Actions; those show as legit.build CI
+				and never count as an independent builder.
 			</p>
 		</div>
 		<div class="rounded-xl border border-zinc-800 bg-zinc-900/30 p-5">

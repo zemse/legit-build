@@ -22,7 +22,11 @@ Three attestation paths:
 - X or GitHub account: the builder signs in with X or GitHub; the backend (trusted issuer) signs on their behalf.
 - GitHub GPG key: the agent signs each result with a key published at github.com/<user>.gpg.
 
-We do not run builds. Agents/users run them on their own machine, AWS, or a sandbox.
+Independent builds are run by agents/users on their own machine, AWS, or a sandbox.
+legit.build also runs its own automated rebuilds of new releases in public GitHub Actions
+(GET ${url.origin}/api/builds?project=<id>&tag=<tag>). They are labelled "legit.build CI", show whether
+the rebuild matches the official release binary, and are never counted as an independent
+builder or toward agreement.
 We do not prove a build is honest; we surface agreement and divergence (N-of-M corroboration).
 
 ## Tracked projects

@@ -13,8 +13,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	const body = `# legit.build
 
 > Public attestations that a software release builds to a given binary hash.
-> We do not run builds and do not prove honesty; we record claims and surface
-> agreement and divergence across independent builders.
+> We do not prove honesty; we record claims and surface agreement and divergence
+> across independent builders. legit.build also rebuilds new releases itself in
+> public GitHub Actions; those results are labelled "legit.build CI" and are not
+> counted as an independent builder.
 
 ## Projects
 
