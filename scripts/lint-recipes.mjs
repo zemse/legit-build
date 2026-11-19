@@ -33,8 +33,39 @@ const VALUE_FLAGS = new Set([
 	'--publish',
 	'--env-file',
 	'-l',
-	'--label'
+	'--label',
+	'-a',
+	'--attach',
+	'-h',
+	'--hostname',
+	'-m',
+	'--memory',
+	'--memory-swap',
+	'--shm-size',
+	'--cpus',
+	'--tmpfs',
+	'--device',
+	'--add-host',
+	'--ulimit',
+	'--cap-add',
+	'--cap-drop',
+	'--security-opt',
+	'--gpus',
+	'--ipc',
+	'--pid',
+	'--restart',
+	'--log-driver',
+	'--log-opt',
+	'--cidfile',
+	'--dns',
+	'--group-add',
+	'--runtime',
+	'--stop-signal',
+	'--cgroupns',
+	'--userns'
 ]);
+// A flag value such as 2g or 4 is never an image name.
+const SIZE = /^\d+(?:\.\d+)?[bkmgBKMG]?$/;
 
 const problems = [];
 const report = (file, line, rule, msg) =>
@@ -113,7 +144,7 @@ function lintRecipe(file) {
 	const seen = new Set();
 	const checkRef = (l, raw, where) => {
 		const ref = raw.replace(/^["']|["']$/g, '');
-		if (ref.includes('$') || local.has(ref) || !IMAGE_REF.test(ref)) return;
+		if (ref.includes('$') || local.has(ref) || SIZE.test(ref) || !IMAGE_REF.test(ref)) return;
 		if (DIGEST.test(ref) || seen.has(`${l.line} ${ref}`)) return;
 		seen.add(`${l.line} ${ref}`);
 		flag(l, 'image-digest', `${where} ${ref} is not pinned by @sha256 digest`);
@@ -195,6 +226,12 @@ function lintMeta(file, id) {
 			bad('"official.path" must be a string for an image');
 		if (hasUrl && !(o.path === null || typeof o.path === 'string'))
 			bad('"official.path" must be a string or null');
+		if (hasUrl) {
+			const archive = /\.(tar\.gz|tgz|zip|tar\.xz)$/.test(o.url.split('?')[0]);
+			if (archive && o.path === null) bad('archive "official.url" needs "official.path"');
+			if (!archive && o.path !== null)
+				bad('raw-file "official.url" must have "official.path": null');
+		}
 		for (const s of [o.url, o.image, o.path]) {
 			for (const v of String(s ?? '').matchAll(/\{([^}]*)\}/g)) {
 				if (!TEMPLATE_VARS.includes(v[1])) bad(`unknown template var {${v[1]}} in "official"`);
