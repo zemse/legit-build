@@ -55,10 +55,13 @@ jobs:
           IN_PROJECT: ${{ inputs.project }}
           IN_TAG: ${{ inputs.tag }}
           IN_CANARY: ${{ inputs.canary }}
+          AUTO: ${{ vars.REBUILD_AUTO }}
         run: |
           set -euo pipefail
           none() { echo "$1"; { echo count=0; echo 'matrix={"include":[]}'; echo 'jobs=[]'; } >>"$GITHUB_OUTPUT"; exit 0; }
           [ -n "$BUILDER_TOKEN" ] || none "::warning::BUILDER_TOKEN secret not set, nothing to plan"
+          # Scheduled and heartbeat runs stay off until the repo variable REBUILD_AUTO is true.
+          [ "$EVENT" = workflow_dispatch ] || [ "$AUTO" = true ] || none "automatic rebuilds off (vars.REBUILD_AUTO)"
 
           # Linux targets only (no Docker on macOS runners); arch-independent artifacts build once.
           targets='{ project, osArch: (if .archIndependent == true then ["linux/amd64"]
