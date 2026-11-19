@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { BuildResult } from '$lib/types';
 
 export function bearer(request: Request): string | null {
@@ -9,9 +9,9 @@ export function bearer(request: Request): string | null {
 
 export function tokenOk(provided: string | null, expected: string): boolean {
 	if (!provided) return false;
-	const a = Buffer.from(provided);
-	const b = Buffer.from(expected);
-	return a.length === b.length && timingSafeEqual(a, b);
+	// Equal-length digests, so the compare leaks nothing about the token's length.
+	const digest = (s: string) => createHash('sha256').update(s).digest();
+	return timingSafeEqual(digest(provided), digest(expected));
 }
 
 const REQUIRED: (keyof BuildResult)[] = [
