@@ -9,17 +9,27 @@ command -v docker >/dev/null || { echo "ERROR: docker required" >&2; exit 3; }
 TAG="${1:?usage: recipe.sh <tag>}"
 IMG="ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11"   # verified 2026-11-04 (gcc 11.4.0; ethrex reproduced bit-for-bit)
 OUT="$PWD/artifact"; mkdir -p "$OUT"
-docker run --rm -v "$OUT":/out "$IMG" bash -euo pipefail -c '
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+# Ubuntu archive as of the tag's commit, so gcc/clang/cmake do not float with the live archive.
+git clone -q --depth 1 --branch "$TAG" --no-checkout --filter=tree:0 https://github.com/lambdaclass/ethrex "$WORK/meta"
+SNAP="$(TZ=UTC git -C "$WORK/meta" log -1 --format=%cd --date=format-local:%Y%m%dT%H%M%SZ)"
+mkdir -p "$WORK/tc"
+docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" bash -euo pipefail -c '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update >/dev/null
-  apt-get install -y --no-install-recommends curl git ca-certificates build-essential pkg-config libssl-dev cmake clang libclang-dev protobuf-compiler >/dev/null
+  apt-get install -y --no-install-recommends ca-certificates >/dev/null
+  sed -i -E "s#^deb http://(archive|security).ubuntu.com/ubuntu/#deb https://snapshot.ubuntu.com/ubuntu/'"$SNAP"'/#" /etc/apt/sources.list
+  apt-get update >/dev/null
+  apt-get install -y --no-install-recommends curl git build-essential pkg-config libssl-dev cmake clang libclang-dev protobuf-compiler >/dev/null
   export HOME=/home/runner CARGO_HOME=/home/runner/.cargo RUSTUP_HOME=/home/runner/.rustup
   mkdir -p /home/runner/work/ethrex && cd /home/runner/work/ethrex
   git config --global --add safe.directory "*"
   git clone --depth 1 --branch '"$TAG"' --recurse-submodules https://github.com/lambdaclass/ethrex ethrex
   cd ethrex
-  curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none   # rust-toolchain.toml pins 1.93.0
+  curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none   # rust-toolchain.toml pins rustc
   . "$CARGO_HOME/env"
   cargo build --release --bin ethrex    # .cargo/config.toml rustflags (target-cpu=x86-64-v3) apply
-  cp target/release/ethrex /out/ethrex'
-echo "toolchainHash=$(printf '%s' "$IMG|rustc1.93.0(rust-toolchain.toml)|HOME=/home/runner|x86-64-v3" | sha256sum | cut -d' ' -f1)"
+  cp target/release/ethrex /out/ethrex
+  { rustc --version; gcc --version | head -1; clang --version | head -1; cmake --version | head -1; } > /tc/versions'
+TC="$IMG|snapshot=$SNAP|$(tr '\n' '|' < "$WORK/tc/versions")HOME=/home/runner|x86-64-v3"
+echo "toolchainHash=$(printf '%s' "$TC" | sha256sum | cut -d' ' -f1)"
