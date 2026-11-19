@@ -34,9 +34,10 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Overlapping triggers must not claim the same releases twice.
+    # Serialise automatic plans; a manual run gets its own group so a later trigger cannot cancel it
+    # while it waits. The server claims each job once, so overlapping groups never double-build.
     concurrency:
-      group: rebuild-plan
+      group: rebuild-plan-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
       cancel-in-progress: false
     outputs:
       count: ${{ steps.plan.outputs.count }}
@@ -81,8 +82,9 @@ jobs:
           jq -n --arg c "$GITHUB_SHA" --argjson p "$projects" --argjson x "$extra" \
             '{ recipeRepoCommit: $c, projects: $p } + $x' >body.json
           cat body.json
+          # No --retry: plan claims jobs, so a retried request would claim a second set.
           printf 'Authorization: Bearer %s\n' "$BUILDER_TOKEN" |
-            curl -sS --fail-with-body --retry 2 -X POST -H @- -H 'Content-Type: application/json' \
+            curl -sS --fail-with-body -X POST -H @- -H 'Content-Type: application/json' \
               --data-binary @body.json "$BASE_URL/api/builds/plan" >plan.json
           cat plan.json
 
@@ -147,6 +149,7 @@ jobs:
           status=failed
           error=""
           official=""
+          official_error=""
           scripts/ci/build.sh "$PROJECT" "$TAG" "$OS_ARCH" 2>&1 | tee build-step.log
           if [ "${PIPESTATUS[0]}" -eq 0 ]; then
             status=built
@@ -155,6 +158,8 @@ jobs:
             error="${error:-build failed, see build.log}"
           fi
           mkdir -p ci-out
+          # build.sh errors before the recipe runs go to stderr only; keep them in the uploaded artifact.
+          cp build-step.log ci-out/step.log
           if [ "$status" = built ] && [ -n "$PLANNED_COMMIT" ] &&
             [ "$(jq -r .sourceCommit ci-out/result.json)" != "$PLANNED_COMMIT" ]; then
             echo "::warning::$TAG now points at $(jq -r .sourceCommit ci-out/result.json), planned $PLANNED_COMMIT"
@@ -171,13 +176,18 @@ jobs:
             case "$rc" in
               0) official="$out" ;;
               2) echo "no official artifact to compare" ;;
-              *) echo "::warning::official hash failed: $(tail -1 official.err)" ;;
+              *)
+                official_error="official hash failed: $(tail -1 official.err)"
+                echo "::warning::$official_error"
+                ;;
             esac
           fi
 
           jq -n --arg id "$JOB_ID" --arg kind "$KIND" --arg s "$status" --arg o "$official" --arg e "$error" \
+            --arg oe "$official_error" \
             '{ id: $id, kind: $kind, status: $s,
                officialHash: (if $o == "" then null else $o end),
+               officialError: (if $oe == "" then null else $oe end),
                error: (if $e == "" then null else $e end) }' >ci-out/status.json
           cat ci-out/status.json
       - name: Upload result
@@ -251,6 +261,15 @@ jobs:
           echo "| project | tag | osArch | kind | final |" >>"$GITHUB_STEP_SUMMARY"
           echo "| --- | --- | --- | --- | --- |" >>"$GITHUB_STEP_SUMMARY"
 
+          post() { # payload; prints the HTTP code, body lands in resp.json
+            : >resp.json
+            printf 'Authorization: Bearer %s\n' "$BUILDER_TOKEN" |
+              curl -sS --retry 2 -o resp.json -w '%{http_code}' -X POST -H @- -H 'Content-Type: application/json' \
+                --data-binary "$1" "$BASE_URL/api/builds/report" || true
+          }
+          # Upstream build output is untrusted: no backticks or live @mentions, capped, in a code block.
+          quote() { local t; t="$(printf '%s' "${1:0:500}" | tr '`' "'")"; t="${t//@/@ }"; printf '```\n%s\n```' "$t"; }
+
           open_issue() { # title body
             if gh issue list --state open --limit 200 --json title --jq '.[].title' | grep -Fxq "$1"; then
               echo "issue already open: $1"
@@ -268,12 +287,14 @@ jobs:
             dir="artifacts/ci-$id"
             status=failed
             official=null
+            official_error=""
             result=null
             error="build job left no status (cancelled or timed out)"
             if [ -f "$dir/status.json" ]; then
               status="$(jq -r .status "$dir/status.json")"
               official="$(jq -c '.officialHash // null' "$dir/status.json")"
               error="$(jq -r '.error // "build failed, see build.log"' "$dir/status.json")"
+              official_error="$(jq -r '.officialError // ""' "$dir/status.json")"
             fi
             if [ "$status" = built ]; then
               if jq -e --argjson f "$fields" '(keys | sort) == ($f | sort) and all(.[]; type == "string")' \
@@ -287,29 +308,49 @@ jobs:
             log_url="$(jq -r --arg n "ci-$id" --arg u "$run_url" '.[] | select(.name == $n) | "\($u)/artifacts/\(.id)"' <<<"$artifacts")"
 
             payload="$(jq -nc --arg id "$id" --arg s "$status" --arg run "$run_url" --arg log "$log_url" \
-              --arg e "$error" --argjson r "$result" --argjson o "$official" \
+              --arg e "$error" --arg oe "$official_error" --argjson r "$result" --argjson o "$official" \
               '{ id: $id, status: $s, runUrl: $run }
                + (if $log != "" then { logUrl: $log } else {} end)
-               + (if $s == "built" then { result: $r, officialHash: $o } else { error: $e[0:2000] } end)')"
-            if resp="$(printf 'Authorization: Bearer %s\n' "$BUILDER_TOKEN" |
-              curl -sS --fail-with-body --retry 2 -X POST -H @- -H 'Content-Type: application/json' \
-                --data-binary "$payload" "$BASE_URL/api/builds/report")"; then
-              final="$(jq -r '.status // "unknown"' <<<"$resp")"
+               + (if $s == "built" then { result: $r, officialHash: $o }
+                    + (if $oe != "" then { error: $oe[0:2000] } else {} end)
+                  else { error: $e[0:2000] } end)')"
+            code="$(post "$payload")"
+            if [ "$status" = built ] && [[ "$code" =~ ^4 ]] && [ "$code" != 409 ]; then
+              # Rejected result: finish the job as failed so it is not left queued and replanned forever.
+              error="report rejected (HTTP $code): $(head -c 500 resp.json 2>/dev/null)"
+              status=failed
+              echo "::error::$project $tag $os_arch: $error"
+              code="$(post "$(jq -nc --arg id "$id" --arg run "$run_url" --arg log "$log_url" --arg e "$error" \
+                '{ id: $id, status: "failed", runUrl: $run, error: $e[0:2000] }
+                 + (if $log != "" then { logUrl: $log } else {} end)')")"
+              rc=1
+            fi
+            if [[ "$code" =~ ^2 ]]; then
+              final="$(jq -r '.status // "unknown"' resp.json)"
+            elif [ "$code" = 409 ]; then
+              # An earlier attempt whose response was lost already finished this job.
+              final="already reported"
             else
-              echo "::error::report failed for $project $tag $os_arch: $resp"
+              echo "::error::report failed for $project $tag $os_arch (HTTP $code): $(head -c 500 resp.json 2>/dev/null)"
               final="unreported"
               rc=1
             fi
+            # A target=official recipe whose official hash could not be fetched is unverified, not fine.
+            if [ "$final" = built ] && [ -n "$official_error" ]; then final="unverified"; fi
             echo "$project $tag $os_arch $kind -> $final"
             echo "| $project | $tag | $os_arch | $kind | $final |" >>"$GITHUB_STEP_SUMMARY"
 
             case "$final" in
-              failed | mismatch | drift)
+              failed | mismatch | drift | unreported | unverified)
+                detail=""
+                [ "$status" = failed ] && detail="$error"
+                [ "$final" = unverified ] && detail="$official_error"
                 body="$(printf '%s\n' \
                   "Project: \`$project\`" "Tag: \`$tag\`" "osArch: \`$os_arch\`" "Kind: $kind" "Status: **$final**" \
                   "Artifact hash: \`$(jq -r '.artifactHash // "n/a"' <<<"$result")\`" \
                   "Official hash: \`$(jq -r '. // "n/a"' <<<"$official")\`" \
-                  "Run: $run_url" "Log: ${log_url:-n/a}" "" "$([ "$status" = failed ] && echo "Error: $error")")"
+                  "Run: $run_url" "Log: ${log_url:-n/a}")"
+                [ -n "$detail" ] && body="$body"$'\n\nError:\n'"$(quote "$detail")"
                 open_issue "Rebuild $final: $project $tag $os_arch" "$body"
                 ;;
             esac

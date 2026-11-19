@@ -73,7 +73,12 @@ if [ -n "$URL" ]; then
 	FILE="$(pick "$INNER")"
 elif [ -n "$IMAGE" ]; then
 	[ -n "$INNER" ] || die "official.path required for image $IMAGE"
-	docker pull --quiet --platform linux/amd64 "$IMAGE" >&2 || no_target "image not found: $IMAGE"
+	if ! docker pull --quiet --platform linux/amd64 "$IMAGE" 2>"$TMP/pull.err" >&2; then
+		cat "$TMP/pull.err" >&2
+		# Only a missing tag means "no official artifact"; rate limits and outages are errors.
+		grep -qiE 'manifest unknown|not found' "$TMP/pull.err" && no_target "image not found: $IMAGE"
+		die "docker pull failed: $IMAGE"
+	fi
 	# docker cp takes no globs, so stream the filesystem and keep only the matching members.
 	CID="$(docker create --platform linux/amd64 "$IMAGE")"
 	trap 'docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
