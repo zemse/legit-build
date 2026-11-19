@@ -14,7 +14,7 @@ OUT="$PWD/artifact"; mkdir -p "$OUT"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 git clone --depth 1 --branch "$TAG" --recurse-submodules https://github.com/erigontech/erigon "$WORK/src"
 cd "$WORK/src"
-BUILDER="golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0"   # gcc 12.2.0
+BUILDER="golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0"   # erigon's Dockerfile still apt-installs g++/libc6-dev from live bookworm on top
 BASE="debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc"   # runtime stage only, not in the binary
 SDE="$(git log -1 --format=%ct)"
 # Pin the mdbx.c __DATE__/__TIME__ to the commit time (gcc reads SOURCE_DATE_EPOCH).
