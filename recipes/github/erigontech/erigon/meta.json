@@ -1,8 +1,16 @@
 {
-  "project": "github/erigontech/erigon",
-  "artifactPath": "artifact/erigon",
-  "osArch": ["linux/amd64"],
-  "toolchain": { "go": "1.27.3 (golang:1.27-bookworm)", "base": "debian:12-slim", "note": "GOAMD64=v2, GOEXPERIMENT=jsonv2, tags nosqlite,noboltdb; gcc 12.2.0" },
-  "reproducible": "partial",
-  "notes": "Decomposed to the byte. Rebuilders who clone the same tag agree on the Go code AND the embedded git version strings (same checkout state for everyone), gcc, and flags. The ONLY remaining divergence is libmdbx baking a wall-clock build timestamp (mdbx.c __DATE__ \" \" __TIME__ via cgo), which differs every build and cascades into the whole binary, so the hash does not converge yet. Fix: mdbx-go#261 (open PR: default MDBX_BUILD_TIMESTAMP), or patch the vendored mdbx.c to a fixed value. Flip this to full once the timestamp is pinned. (Matching the OFFICIAL release additionally needs GIT_BRANCH=release/3.8 GIT_TAG='' overrides, but legit.build only needs rebuilder-to-rebuilder agreement, which the plain tag clone already gives except for the mdbx timestamp.)"
+	"project": "github/erigontech/erigon",
+	"artifactPath": "artifact/erigon",
+	"osArch": ["linux/amd64"],
+	"toolchain": {
+		"go": "1.27.3 (golang:1.27.3-bookworm@sha256:dc0963f3…84b0)",
+		"base": "debian:12-slim@sha256:734a72b3…79bc (runtime stage only)",
+		"note": "GOAMD64=v2, GOEXPERIMENT=jsonv2, tags nosqlite,noboltdb; gcc 12.2.0"
+	},
+	"reproducible": "partial",
+	"target": "none",
+	"ci": {
+		"enabled": false
+	},
+	"notes": "Decomposed to the byte. Rebuilders who clone the same tag agree on the Go code AND the embedded git version strings (same checkout state for everyone), gcc, and flags. The remaining known divergence was libmdbx baking a wall-clock build timestamp (mdbx.c __DATE__ \" \" __TIME__ via cgo, since mdbx-go leaves MDBX_BUILD_TIMESTAMP undefined; mdbx-go#261 is open). The recipe now sets SOURCE_DATE_EPOCH to the commit time in the Dockerfile builder stage, which gcc honours for __DATE__/__TIME__ (checked: gcc 12.2.0 in the pinned builder expands them to the epoch). target stays none until two independent builds converge: erigon's Dockerfile still pulls tonistiigi/xx by a floating tag and apt-installs g++/libc6-dev from the live bookworm archive, so the C toolchain can still drift between rebuilders on different days. Flip to rebuilders once a double build matches. (Matching the OFFICIAL release additionally needs GIT_BRANCH=release/3.8 GIT_TAG='' overrides.)"
 }
