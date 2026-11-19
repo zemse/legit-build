@@ -41,30 +41,39 @@ Trigger: poll, no cross-repo push exists. Actions `schedule` (15 min) + `workflo
 
 Phase 0, recipes (before any automation, else the bot drifts like geth did)
 
-- [ ] ethrex: pin apt to snapshot.ubuntu.com at tag commit time (gcc/clang/cmake float today).
-- [ ] teku, besu: same snapshot pin (only `git`, low risk, but keep the rule uniform).
-- [ ] reth: derive RUST_TOOLCHAIN per tag instead of a hand-passed value.
+- [x] ethrex: pin apt to snapshot.ubuntu.com at tag commit time (gcc/clang/cmake float today).
+      Floored at the image date (older snapshots break on libc6-dev). Official match not re-verified.
+- [ ] ethrex: rebuild v30.0.1 + v31.0.0 with the pin, compare to the release binary, then `ci.enabled`.
+- [x] teku, besu: no pin after all. Only `git`, never reaches the jar, and an old snapshot breaks on
+      perl-base. `lint-allow` on the apt line.
+- [x] reth: derive RUST_TOOLCHAIN per tag instead of a hand-passed value.
 - [ ] erigon: patch vendored mdbx.c build timestamp to the commit date -> rebuilder agreement.
-- [ ] meta.json `official`: asset name pattern + path inside archive, per recipe that targets the release binary
+      SOURCE_DATE_EPOCH set; xx and g++/libc6-dev still float in erigon's Dockerfile; no double build yet.
+- [x] meta.json `official`: asset name pattern + path inside archive, per recipe that targets the release binary
       (geth, ethrex, nethermind, lighthouse, besu jar). `target: official | rebuilders` field.
-- [ ] Recipe lint in CI: fail on unpinned image tags, `:main`/`:latest`, unpinned apt.
+- [x] Recipe lint in CI: fail on unpinned image tags, `:main`/`:latest`, unpinned apt.
 
 Phase 1, server
 
 - [ ] `build_runs` table: project, tag, osArch, recipeRepoCommit, status (queued/running/match/mismatch/
       diverged/failed), artifactHash, officialHash, runUrl, logUrl, error, timestamps. Unique on the first four.
+      Code + migration 0002 landed; `pnpm db:migrate` not run.
 - [ ] `POST /api/builds/plan` (Bearer BUILDER_TOKEN): refresh releases, return + claim pending jobs.
       Scope: non-prerelease, published after go-live; older via manual dispatch. Validate tag charset.
 - [ ] `POST /api/builds/report`: store run, upload result as attester `ci:legit.build`, source `ci`.
+      Plan/report landed (attester `ci:github.com/<BUILDER_REPO>`); untested against a live DB.
 - [ ] UI: "legit.build CI" badge, official-binary verdict, run link; CI excluded from independent count.
-- [ ] Copy: llms.txt / about say "we do not run builds"; update.
+      Landed, builds; not looked at with real rows.
+- [x] Copy: llms.txt / about say "we do not run builds"; update.
 
 Phase 2, workflow (geth + nethermind only, manual dispatch first)
 
 - [ ] `.github/workflows/rebuild.yml`: permissions contents:read, tag passed via env (no `${{ }}` in run),
       free-disk step, per-job timeout, concurrency group per project@tag@arch, log uploaded as artifact.
-- [ ] Official hash: download release asset, extract, hash, compare.
-- [ ] Turn on schedule after 3 clean manual runs.
+      Landed (server claim replaces per-target concurrency); never run on GitHub.
+- [x] Official hash: download release asset, extract, hash, compare.
+- [ ] Turn on schedule after 3 clean manual runs: set repo variable `REBUILD_AUTO=true`
+      (schedule, heartbeat and canary no-op until then).
 
 Phase 3, rollout
 
