@@ -79,7 +79,7 @@ export interface PlannedJob {
 }
 
 /** Release commit, resolved from the forge and cached when the poller has not stored one. */
-async function releaseCommit(p: Project, tag: string): Promise<string | null> {
+async function forgeCommit(p: Project, tag: string): Promise<string | null> {
 	const [rel] = await db
 		.select({ id: releases.id, commit: releases.commit })
 		.from(releases)
@@ -89,6 +89,11 @@ async function releaseCommit(p: Project, tag: string): Promise<string | null> {
 	const commit = await resolveCommit({ forge: p.forge, owner: p.owner, repo: p.repo }, tag);
 	if (commit && rel) await db.update(releases).set({ commit }).where(eq(releases.id, rel.id));
 	return commit;
+}
+
+/** forgeCommit, or null on a forge error; the build resolves the tag itself anyway. */
+function releaseCommit(p: Project, tag: string): Promise<string | null> {
+	return forgeCommit(p, tag).catch(() => null);
 }
 
 /** Pick and claim (insert as queued) the jobs the workflow should run now. */
@@ -155,6 +160,16 @@ export async function planJobs(input: PlanInput): Promise<PlannedJob[]> {
 	}
 	if (picked.length === 0) return [];
 
+	// Resolve before claiming, so nothing after the insert can fail and strand queued rows.
+	const commits = new Map<string, Promise<string | null>>();
+	for (const j of picked) {
+		const k = `${j.project.id}@${j.tag}`;
+		if (!commits.has(k)) commits.set(k, releaseCommit(j.project, j.tag));
+	}
+	const commitOf = new Map(
+		await Promise.all([...commits].map(async ([k, c]) => [k, await c] as const))
+	);
+
 	const rows = picked.map((j) => ({
 		id: randomUUID(),
 		kind: 'release' as const,
@@ -170,29 +185,20 @@ export async function planJobs(input: PlanInput): Promise<PlannedJob[]> {
 		).map((r) => r.id)
 	);
 
-	const commits = new Map<string, Promise<string | null>>();
-	const commitOf = (p: Project, tag: string) => {
-		const k = `${p.id}@${tag}`;
-		if (!commits.has(k)) commits.set(k, releaseCommit(p, tag));
-		return commits.get(k)!;
-	};
-	const jobs: PlannedJob[] = [];
-	for (const [i, r] of rows.entries()) {
-		if (!claimed.has(r.id)) continue;
-		jobs.push({
+	return rows
+		.filter((r) => claimed.has(r.id))
+		.map((r) => ({
 			id: r.id,
-			kind: 'release',
+			kind: 'release' as const,
 			project: r.projectId,
 			tag: r.tag,
 			osArch: r.osArch,
-			commit: await commitOf(picked[i].project, r.tag),
+			commit: commitOf.get(`${r.projectId}@${r.tag}`) ?? null,
 			expectedHash: null
-		});
-	}
-	return jobs;
+		}));
 }
 
-/** Manual dispatch: (re)build one tag on every listed target, replacing any earlier run. */
+/** Manual dispatch: (re)build one tag on every listed target, replacing any finished run. */
 async function planOnly(
 	input: PlanInput,
 	p: Project,
@@ -205,7 +211,7 @@ async function planOnly(
 	const jobs: PlannedJob[] = [];
 	for (const osArch of osArchs) {
 		const id = randomUUID();
-		await db
+		const claimed = await db
 			.insert(buildRuns)
 			.values({
 				id,
@@ -230,14 +236,20 @@ async function planOnly(
 					error: null,
 					createdAt: new Date(),
 					finishedAt: null
-				}
-			});
+				},
+				// A run still in flight keeps its id, unless it is stale.
+				setWhere: sql`${buildRuns.status} not in ('queued', 'running') or ${buildRuns.createdAt} < ${new Date(Date.now() - STALE_QUEUED_MS).toISOString()}::timestamptz`
+			})
+			.returning({ id: buildRuns.id });
+		if (claimed.length === 0) continue;
 		jobs.push({ id, kind: 'release', project: p.id, tag, osArch, commit, expectedHash: null });
 	}
+	if (jobs.length === 0) throw error(409, `${p.id} ${tag} is already queued or running`);
 	return jobs;
 }
 
 /** Weekly drift check: rebuild each project's latest good release build and expect the same hash. */
+// "Good" is match (equals the official binary) or built (no official target to compare against).
 async function planCanary(input: PlanInput, known: Project[]): Promise<PlannedJob[]> {
 	const jobs: PlannedJob[] = [];
 	for (const p of known) {
@@ -255,6 +267,7 @@ async function planCanary(input: PlanInput, known: Project[]): Promise<PlannedJo
 			.orderBy(desc(buildRuns.createdAt))
 			.limit(1);
 		if (!last?.artifactHash) continue;
+		const commit = await releaseCommit(p, last.tag);
 		const id = randomUUID();
 		await db.insert(buildRuns).values({
 			id,
@@ -271,7 +284,7 @@ async function planCanary(input: PlanInput, known: Project[]): Promise<PlannedJo
 			project: p.id,
 			tag: last.tag,
 			osArch: last.osArch,
-			commit: await releaseCommit(p, last.tag),
+			commit,
 			expectedHash: last.artifactHash
 		});
 	}
@@ -317,6 +330,22 @@ export async function reportJob(input: ReportInput): Promise<BuildRunStatus> {
 	}
 	const status = finalStatus(run, input);
 
+	// Claim the row before attesting, so a duplicate or superseded report never attests.
+	const updated = await db
+		.update(buildRuns)
+		.set({
+			status,
+			artifactHash: input.status === 'built' ? result!.artifactHash : null,
+			officialHash: input.officialHash,
+			runUrl: input.runUrl,
+			logUrl: input.logUrl,
+			error: input.error,
+			finishedAt: new Date()
+		})
+		.where(and(eq(buildRuns.id, run.id), inArray(buildRuns.status, ['queued', 'running'])))
+		.returning({ id: buildRuns.id });
+	if (updated.length === 0) throw error(409, 'job already reported');
+
 	if (run.kind === 'release' && input.status === 'built' && result) {
 		const identity: CiIdentity = {
 			kind: 'ci',
@@ -328,41 +357,35 @@ export async function reportJob(input: ReportInput): Promise<BuildRunStatus> {
 		};
 		const f = resultsToBatchFields([result]);
 		const runId = input.runUrl.match(/\/actions\/runs\/(\d+)/)?.[1] ?? 'run';
-		await storeSubjects({
-			subjects: [
-				{
-					project: f.project[0],
-					version: f.version[0],
-					osArch: f.osArch[0],
-					artifactHash: f.artifactHash[0],
-					sourceCommit: f.sourceCommit[0],
-					recipeHash: f.recipeHash[0],
-					toolchainHash: f.toolchainHash[0]
-				}
-			],
-			identity,
-			attester: `ci:github.com/${builderRepo()}`,
-			source: 'ci',
-			// Matrix jobs share a run id, so the job id keeps each row's key distinct.
-			uidPrefix: `ci:${runId}:${run.id}`,
-			raw: { result, officialHash: input.officialHash, status, buildRun: run.id }
-		});
+		try {
+			await storeSubjects({
+				subjects: [
+					{
+						project: f.project[0],
+						version: f.version[0],
+						osArch: f.osArch[0],
+						artifactHash: f.artifactHash[0],
+						sourceCommit: f.sourceCommit[0],
+						recipeHash: f.recipeHash[0],
+						toolchainHash: f.toolchainHash[0]
+					}
+				],
+				identity,
+				attester: `ci:github.com/${builderRepo()}`,
+				source: 'ci',
+				// Matrix jobs share a run id, so the job id keeps each row's key distinct.
+				uidPrefix: `ci:${runId}:${run.id}`,
+				raw: { result, officialHash: input.officialHash, status, buildRun: run.id }
+			});
+		} catch (e) {
+			// Hand the job back so the workflow's retry can report it again.
+			await db
+				.update(buildRuns)
+				.set({ status: 'queued', artifactHash: null, officialHash: null, finishedAt: null })
+				.where(eq(buildRuns.id, run.id));
+			throw e;
+		}
 	}
-
-	const updated = await db
-		.update(buildRuns)
-		.set({
-			status,
-			artifactHash: result?.artifactHash ?? null,
-			officialHash: input.officialHash,
-			runUrl: input.runUrl,
-			logUrl: input.logUrl,
-			error: input.error,
-			finishedAt: new Date()
-		})
-		.where(and(eq(buildRuns.id, run.id), inArray(buildRuns.status, ['queued', 'running'])))
-		.returning({ id: buildRuns.id });
-	if (updated.length === 0) throw error(409, 'job already reported');
 	return status;
 }
 
