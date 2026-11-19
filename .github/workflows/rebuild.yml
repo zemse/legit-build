@@ -1,0 +1,317 @@
+# legit.build CI: rebuild every new release of the CI-enabled recipes and attest as "legit.build CI".
+# plan (holds BUILDER_TOKEN, claims jobs) -> build (no secrets, runs upstream code) -> report (posts results).
+name: rebuild
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *' # release check
+    - cron: '0 6 * * 1' # weekly canary
+  workflow_dispatch:
+    inputs:
+      project:
+        description: 'Recipe to build, e.g. github/ethereum/go-ethereum (with tag: build exactly this)'
+        required: false
+        type: string
+      tag:
+        description: 'Release tag, e.g. v1.17.9'
+        required: false
+        type: string
+      canary:
+        description: 'Rebuild the last verified release of each recipe (drift check)'
+        required: false
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [rebuild]
+
+permissions:
+  contents: read
+
+env:
+  BASE_URL: ${{ vars.LEGIT_BASE_URL || 'https://legit.build' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Overlapping triggers must not claim the same releases twice.
+    concurrency:
+      group: rebuild-plan
+      cancel-in-progress: false
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          BUILDER_TOKEN: ${{ secrets.BUILDER_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          IN_PROJECT: ${{ inputs.project }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_CANARY: ${{ inputs.canary }}
+        run: |
+          set -euo pipefail
+          none() { echo "$1"; { echo count=0; echo 'matrix={"include":[]}'; echo 'jobs=[]'; } >>"$GITHUB_OUTPUT"; exit 0; }
+          [ -n "$BUILDER_TOKEN" ] || none "::warning::BUILDER_TOKEN secret not set, nothing to plan"
+
+          # Linux targets only (no Docker on macOS runners); arch-independent artifacts build once.
+          targets='{ project, osArch: (if .archIndependent == true then ["linux/amd64"]
+                     else [.osArch[] | select(startswith("linux/"))] end) }'
+          if [ -n "$IN_PROJECT" ] || [ -n "$IN_TAG" ]; then
+            [ -n "$IN_PROJECT" ] && [ -n "$IN_TAG" ] || { echo "::error::project and tag go together"; exit 1; }
+            [[ "$IN_PROJECT" =~ ^github/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$IN_PROJECT" != *..* ]] &&
+              [ -f "recipes/$IN_PROJECT/meta.json" ] || { echo "::error::no recipe for $IN_PROJECT"; exit 1; }
+            [[ "$IN_TAG" =~ ^[A-Za-z0-9._+/-]{1,100}$ ]] || { echo "::error::bad tag $IN_TAG"; exit 1; }
+            projects="$(jq -c "[$targets]" "recipes/$IN_PROJECT/meta.json")"
+            extra="$(jq -nc --arg p "$IN_PROJECT" --arg t "$IN_TAG" '{ only: { project: $p, tag: $t } }')"
+          else
+            projects="$(jq -sc "[.[] | select(.ci.enabled == true) | $targets]" recipes/github/*/*/meta.json)"
+            extra='{}'
+            if { [ "$EVENT" = schedule ] && [ "$SCHEDULE" = '0 6 * * 1' ]; } || [ "$IN_CANARY" = true ]; then
+              extra='{"canary":true}'
+            fi
+          fi
+          [ "$(jq 'length' <<<"$projects")" -gt 0 ] || none "no CI-enabled recipes"
+
+          jq -n --arg c "$GITHUB_SHA" --argjson p "$projects" --argjson x "$extra" \
+            '{ recipeRepoCommit: $c, projects: $p } + $x' >body.json
+          cat body.json
+          printf 'Authorization: Bearer %s\n' "$BUILDER_TOKEN" |
+            curl -sS --fail-with-body --retry 2 -X POST -H @- -H 'Content-Type: application/json' \
+              --data-binary @body.json "$BASE_URL/api/builds/plan" >plan.json
+          cat plan.json
+
+          # Keep only well-formed jobs; the values reach runs-on and the build scripts.
+          jobs="$(jq -c '[.jobs[]
+            | select((.id | test("^[0-9a-f-]{36}$"))
+                and (.kind == "release" or .kind == "canary")
+                and (.project | test("^github/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"))
+                and (.tag | test("^[A-Za-z0-9._+/-]{1,100}$"))
+                and (.osArch == "linux/amd64" or .osArch == "linux/arm64"))
+            | . + { runner: (if .osArch == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-24.04" end) }]' plan.json)"
+          echo "count=$(jq 'length' <<<"$jobs")" >>"$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '{ include: . }' <<<"$jobs")" >>"$GITHUB_OUTPUT"
+          echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    name: build ${{ matrix.project }} ${{ matrix.tag }} ${{ matrix.osArch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      JOB_ID: ${{ matrix.id }}
+      KIND: ${{ matrix.kind }}
+      PROJECT: ${{ matrix.project }}
+      TAG: ${{ matrix.tag }}
+      OS_ARCH: ${{ matrix.osArch }}
+      PLANNED_COMMIT: ${{ matrix.commit || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker image prune -af >/dev/null
+          df -h /
+      - name: Prysm prerequisites (bazelisk + JDK)
+        if: matrix.project == 'github/prysmaticlabs/prysm'
+        run: |
+          set -euo pipefail
+          command -v bazelisk >/dev/null || go install github.com/bazelbuild/bazelisk@v1.28.1
+          command -v bazelisk >/dev/null || echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+          if [ -n "${JAVA_HOME_21_X64:-}" ]; then echo "JAVA_HOME=$JAVA_HOME_21_X64" >>"$GITHUB_ENV"; fi
+          java -version
+      - name: Grandine prerequisites (rustup; the recipe installs cross)
+        if: matrix.project == 'github/grandinetech/grandine'
+        run: |
+          set -euo pipefail
+          if ! command -v cargo >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          fi
+      - name: Build
+        run: |
+          set -uo pipefail
+          status=failed
+          error=""
+          official=""
+          scripts/ci/build.sh "$PROJECT" "$TAG" "$OS_ARCH" 2>&1 | tee build-step.log
+          if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+            status=built
+          else
+            error="$(grep '^ERROR:' build-step.log | tail -1)"
+            error="${error:-build failed, see build.log}"
+          fi
+          mkdir -p ci-out
+          if [ "$status" = built ] && [ -n "$PLANNED_COMMIT" ] &&
+            [ "$(jq -r .sourceCommit ci-out/result.json)" != "$PLANNED_COMMIT" ]; then
+            echo "::warning::$TAG now points at $(jq -r .sourceCommit ci-out/result.json), planned $PLANNED_COMMIT"
+          fi
+
+          # Official release binary, for release builds of linux/amd64 (or arch-independent) artifacts.
+          meta="recipes/$PROJECT/meta.json"
+          if [ "$status" = built ] && [ "$KIND" = release ] &&
+            { [ "$OS_ARCH" = linux/amd64 ] || jq -e '.archIndependent == true' "$meta" >/dev/null; }; then
+            commit="$(jq -r .sourceCommit ci-out/result.json)"
+            out="$(scripts/ci/official-hash.sh "$PROJECT" "$TAG" "$commit" 2>official.err)"
+            rc=$?
+            cat official.err
+            case "$rc" in
+              0) official="$out" ;;
+              2) echo "no official artifact to compare" ;;
+              *) echo "::warning::official hash failed: $(tail -1 official.err)" ;;
+            esac
+          fi
+
+          jq -n --arg id "$JOB_ID" --arg kind "$KIND" --arg s "$status" --arg o "$official" --arg e "$error" \
+            '{ id: $id, kind: $kind, status: $s,
+               officialHash: (if $o == "" then null else $o end),
+               error: (if $e == "" then null else $e end) }' >ci-out/status.json
+          cat ci-out/status.json
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-${{ matrix.id }}
+          path: ci-out/
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Fail on build failure
+        run: jq -e '.status == "built"' ci-out/status.json
+
+  report:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+      issues: write
+    env:
+      JOBS: ${{ needs.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: ci-*
+          path: artifacts
+      - name: Collect provenance subjects
+        id: subjects
+        run: |
+          set -euo pipefail
+          : >subjects.txt
+          while read -r job; do
+            id="$(jq -r .id <<<"$job")"
+            dir="artifacts/ci-$id"
+            [ "$(jq -r .kind <<<"$job")" = release ] || continue
+            jq -e '.status == "built"' "$dir/status.json" >/dev/null 2>&1 || continue
+            hash="$(jq -r '.artifactHash // ""' "$dir/result.json" 2>/dev/null || true)"
+            [[ "$hash" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+            project="$(jq -r .project <<<"$job")"
+            file="$(jq -r .artifactPath "recipes/$project/meta.json")"
+            echo "${hash#sha256:}  ${project#github/}@$(jq -r .tag <<<"$job")/$(jq -r .osArch <<<"$job")/${file##*/}" >>subjects.txt
+          done < <(jq -c '.[]' <<<"$JOBS")
+          cat subjects.txt
+          echo "count=$(wc -l <subjects.txt | tr -d ' ')" >>"$GITHUB_OUTPUT"
+      - name: Attest build provenance
+        if: steps.subjects.outputs.count != '0'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: subjects.txt
+      - name: Report to legit.build
+        env:
+          BUILDER_TOKEN: ${{ secrets.BUILDER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '[.artifacts[] | { name, id }]' || echo '[]')"
+          fields='["project","version","tag","sourceCommit","recipeRepoCommit","osArch","artifactHash","toolchainHash","buildLogSha256","environment"]'
+          rc=0
+          echo "| project | tag | osArch | kind | final |" >>"$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- | --- | --- |" >>"$GITHUB_STEP_SUMMARY"
+
+          open_issue() { # title body
+            if gh issue list --state open --limit 200 --json title --jq '.[].title' | grep -Fxq "$1"; then
+              echo "issue already open: $1"
+            else
+              gh issue create --title "$1" --body "$2" || echo "::warning::could not open issue: $1"
+            fi
+          }
+
+          while read -r job; do
+            id="$(jq -r .id <<<"$job")"
+            kind="$(jq -r .kind <<<"$job")"
+            project="$(jq -r .project <<<"$job")"
+            tag="$(jq -r .tag <<<"$job")"
+            os_arch="$(jq -r .osArch <<<"$job")"
+            dir="artifacts/ci-$id"
+            status=failed
+            official=null
+            result=null
+            error="build job left no status (cancelled or timed out)"
+            if [ -f "$dir/status.json" ]; then
+              status="$(jq -r .status "$dir/status.json")"
+              official="$(jq -c '.officialHash // null' "$dir/status.json")"
+              error="$(jq -r '.error // "build failed, see build.log"' "$dir/status.json")"
+            fi
+            if [ "$status" = built ]; then
+              if jq -e --argjson f "$fields" '(keys | sort) == ($f | sort) and all(.[]; type == "string")' \
+                "$dir/result.json" >/dev/null 2>&1; then
+                result="$(jq -c . "$dir/result.json")"
+              else
+                status=failed
+                error="result.json missing or malformed"
+              fi
+            fi
+            log_url="$(jq -r --arg n "ci-$id" --arg u "$run_url" '.[] | select(.name == $n) | "\($u)/artifacts/\(.id)"' <<<"$artifacts")"
+
+            payload="$(jq -nc --arg id "$id" --arg s "$status" --arg run "$run_url" --arg log "$log_url" \
+              --arg e "$error" --argjson r "$result" --argjson o "$official" \
+              '{ id: $id, status: $s, runUrl: $run }
+               + (if $log != "" then { logUrl: $log } else {} end)
+               + (if $s == "built" then { result: $r, officialHash: $o } else { error: $e[0:2000] } end)')"
+            if resp="$(printf 'Authorization: Bearer %s\n' "$BUILDER_TOKEN" |
+              curl -sS --fail-with-body --retry 2 -X POST -H @- -H 'Content-Type: application/json' \
+                --data-binary "$payload" "$BASE_URL/api/builds/report")"; then
+              final="$(jq -r '.status // "unknown"' <<<"$resp")"
+            else
+              echo "::error::report failed for $project $tag $os_arch: $resp"
+              final="unreported"
+              rc=1
+            fi
+            echo "$project $tag $os_arch $kind -> $final"
+            echo "| $project | $tag | $os_arch | $kind | $final |" >>"$GITHUB_STEP_SUMMARY"
+
+            case "$final" in
+              failed | mismatch | drift)
+                body="$(printf '%s\n' \
+                  "Project: \`$project\`" "Tag: \`$tag\`" "osArch: \`$os_arch\`" "Kind: $kind" "Status: **$final**" \
+                  "Artifact hash: \`$(jq -r '.artifactHash // "n/a"' <<<"$result")\`" \
+                  "Official hash: \`$(jq -r '. // "n/a"' <<<"$official")\`" \
+                  "Run: $run_url" "Log: ${log_url:-n/a}" "" "$([ "$status" = failed ] && echo "Error: $error")")"
+                open_issue "Rebuild $final: $project $tag $os_arch" "$body"
+                ;;
+            esac
+          done < <(jq -c '.[]' <<<"$JOBS")
+          exit "$rc"
