@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { attestations } from '$lib/server/db/schema';
-import { buildCohorts, toView } from '$lib/server/attestations';
+import { buildCohorts, independent, toView } from '$lib/server/attestations';
 import { getGithubFollowingIds } from '$lib/server/github-oauth';
 import { getFollowingIds } from '$lib/server/xdata';
 import type { RequestHandler } from './$types';
@@ -45,7 +45,7 @@ export const GET: RequestHandler = async ({ locals, url, setHeaders }) => {
 		const all = await db
 			.select()
 			.from(attestations)
-			.where(and(eq(attestations.project, project), eq(attestations.version, tag)));
+			.where(and(eq(attestations.project, project), eq(attestations.version, tag), independent));
 		dominant = new Map(
 			buildCohorts(all.map(toView)).map((c) => [
 				`${c.osArch}|${c.recipeHash}`,

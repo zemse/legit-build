@@ -7,8 +7,11 @@ import {
 	getProjectAttestationSummary,
 	getReleaseAttestations
 } from '$lib/server/attestations';
+import { bareHash } from '$lib/server/build-result';
+import { getReleaseRuns } from '$lib/server/builds';
 import { resolveCommit } from '$lib/server/forge';
-import type { ReleaseCard } from '$lib/types';
+import { identityKey } from '$lib/format';
+import type { CiRunSummary, ReleaseCard } from '$lib/types';
 import type { PageServerLoad } from './$types';
 
 // Single rest route for a project and its releases. The project id is forge-
@@ -28,14 +31,20 @@ export const load: PageServerLoad = async ({ params, setHeaders }) => {
 
 	if (tag === null) {
 		// Project view: release cards with per-target positive/negative attestation counts.
-		const [rels, summary] = await Promise.all([
+		const [rels, summary, runs] = await Promise.all([
 			db
 				.select()
 				.from(releases)
 				.where(eq(releases.projectId, projectId))
 				.orderBy(desc(releases.publishedAt)),
-			getProjectAttestationSummary(projectId)
+			getProjectAttestationSummary(projectId),
+			getReleaseRuns(projectId)
 		]);
+		const ciByTag = new Map<string, ReleaseCard['ci']>();
+		for (const run of runs) {
+			if (!ciByTag.has(run.tag)) ciByTag.set(run.tag, []);
+			ciByTag.get(run.tag)!.push({ osArch: run.osArch, status: run.status });
+		}
 
 		const cards: ReleaseCard[] = rels.map((r) => {
 			const attested = summary.get(r.tag) ?? [];
@@ -52,7 +61,8 @@ export const load: PageServerLoad = async ({ params, setHeaders }) => {
 				prerelease: r.prerelease,
 				url: r.url,
 				targets,
-				totalAttestations
+				totalAttestations,
+				ci: ciByTag.get(r.tag) ?? []
 			};
 		});
 
@@ -78,23 +88,32 @@ export const load: PageServerLoad = async ({ params, setHeaders }) => {
 		}
 	}
 
-	const views = await getReleaseAttestations(projectId, tag);
+	const [views, runs] = await Promise.all([
+		getReleaseAttestations(projectId, tag),
+		getReleaseRuns(projectId, tag)
+	]);
 	const cohorts = buildCohorts(views);
-	const distinctIdentities = new Set(
-		views.map((v) =>
-			v.identity.kind === 'wallet'
-				? v.identity.address
-				: v.identity.kind === 'github'
-					? `github:${v.identity.userId ?? v.identity.login}`
-					: v.identity.handle
-		)
-	).size;
+	const distinctIdentities = new Set(views.map((v) => identityKey(v.identity))).size;
+
+	// CI is shown beside the independent builders, compared against them but never counted.
+	const ci: CiRunSummary[] = runs.map((run) => {
+		const same = new Set<string>();
+		const other = new Set<string>();
+		for (const v of views) {
+			if (v.osArch !== run.osArch || !run.artifactHash) continue;
+			const key = identityKey(v.identity);
+			if (bareHash(v.artifactHash) === bareHash(run.artifactHash)) same.add(key);
+			else other.add(key);
+		}
+		return { ...run, agreeing: same.size, differing: other.size };
+	});
 
 	return {
 		view: 'release' as const,
 		project,
 		release: release ?? { tag, commit: null, publishedAt: null, url: null, prerelease: false },
 		cohorts,
+		ci,
 		total: views.length,
 		distinctIdentities,
 		anyDivergent: cohorts.some((c) => c.divergent)

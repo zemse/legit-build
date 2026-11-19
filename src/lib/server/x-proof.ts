@@ -2,6 +2,7 @@ import { and, eq, inArray, like, ne, sql } from 'drizzle-orm';
 import { env as pub } from '$env/dynamic/public';
 import { db } from './db';
 import { attestations, projects } from './db/schema';
+import { independent } from './attestations';
 import { releaseHref } from '$lib/format';
 
 /**
@@ -62,7 +63,8 @@ async function agreeing(s: ProofSubject): Promise<number> {
 				eq(attestations.version, s.version),
 				eq(attestations.osArch, s.osArch),
 				eq(attestations.artifactHash, s.artifactHash),
-				ne(attestations.attester, s.attester)
+				ne(attestations.attester, s.attester),
+				independent
 			)
 		);
 	return r?.n ?? 0;

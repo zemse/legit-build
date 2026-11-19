@@ -10,7 +10,14 @@ import {
 	timestamp,
 	uniqueIndex
 } from 'drizzle-orm/pg-core';
-import type { AttestationSource, BuildResult, Identity, SessionState } from '../../types';
+import type {
+	AttestationSource,
+	BuildResult,
+	BuildRunKind,
+	BuildRunStatus,
+	Identity,
+	SessionState
+} from '../../types';
 
 /**
  * Projects we track. Identity is forge-qualified so the same model supports any
@@ -145,6 +152,40 @@ export const xFollowing = pgTable('x_following', {
 	fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow()
 });
 
+/**
+ * legit.build's own CI rebuilds (GitHub Actions). A row is claimed as `queued` by
+ * /api/builds/plan and finished by /api/builds/report. One release row per target;
+ * canary rows re-check an earlier release build for drift.
+ */
+export const buildRuns = pgTable(
+	'build_runs',
+	{
+		id: text('id').primaryKey(), // uuid handed to the workflow job
+		kind: text('kind').$type<BuildRunKind>().notNull(),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => projects.id, { onDelete: 'cascade' }),
+		tag: text('tag').notNull(),
+		osArch: text('os_arch').notNull(),
+		recipeRepoCommit: text('recipe_repo_commit').notNull(),
+		status: text('status').$type<BuildRunStatus>().notNull().default('queued'),
+		artifactHash: text('artifact_hash'),
+		officialHash: text('official_hash'), // published release binary, when the recipe targets it
+		expectedHash: text('expected_hash'), // canary: the earlier build's hash
+		runUrl: text('run_url'),
+		logUrl: text('log_url'),
+		error: text('error'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		finishedAt: timestamp('finished_at', { withTimezone: true })
+	},
+	(t) => [
+		uniqueIndex('build_runs_release_idx')
+			.on(t.projectId, t.tag, t.osArch)
+			.where(sql`${t.kind} = 'release'`),
+		index('build_runs_project_idx').on(t.projectId, t.tag)
+	]
+);
+
 export const releasesRelations = relations(releases, ({ one }) => ({
 	project: one(projects, { fields: [releases.projectId], references: [projects.id] })
 }));
@@ -157,3 +198,4 @@ export type Project = typeof projects.$inferSelect;
 export type Release = typeof releases.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Attestation = typeof attestations.$inferSelect;
+export type BuildRun = typeof buildRuns.$inferSelect;

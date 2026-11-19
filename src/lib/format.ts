@@ -1,4 +1,22 @@
-import type { Identity } from './types';
+import type { BuildRunStatus, Identity } from './types';
+
+/** legit.build CI verdict wording and colour for a build run status. */
+export function ciStatus(status: BuildRunStatus): { label: string; cls: string } {
+	switch (status) {
+		case 'match':
+			return { label: 'matches official', cls: 'bg-emerald-950/50 text-emerald-300' };
+		case 'mismatch':
+			return { label: 'mismatch', cls: 'bg-red-950/60 text-red-300' };
+		case 'drift':
+			return { label: 'drift', cls: 'bg-red-950/60 text-red-300' };
+		case 'built':
+			return { label: 'built', cls: 'bg-zinc-800 text-zinc-300' };
+		case 'failed':
+			return { label: 'failed', cls: 'bg-amber-950/60 text-amber-300' };
+		default:
+			return { label: 'building', cls: 'bg-zinc-800 text-zinc-400' };
+	}
+}
 
 export function shortHash(h: string, head = 8, tail = 6): string {
 	const clean = h.replace(/^0x/, '').replace(/^sha256:/, '');
@@ -13,14 +31,24 @@ export function shortAddr(a: string): string {
 export function identityLabel(id: Identity): string {
 	if (id.kind === 'twitter') return `@${id.handle}`;
 	if (id.kind === 'github') return id.login;
+	if (id.kind === 'ci') return id.name;
 	return id.ens || shortAddr(id.address);
 }
 
-/** Public profile page for an account identity; wallets have none. */
+/** Public profile page for an account identity (the run for CI); wallets have none. */
 export function profileHref(id: Identity): string | null {
 	if (id.kind === 'twitter') return `/x/${id.handle}`;
 	if (id.kind === 'github') return `/gh/${id.login}`;
+	if (id.kind === 'ci') return id.runUrl;
 	return null;
+}
+
+/** One key per person, for counting distinct independent identities. */
+export function identityKey(id: Identity): string {
+	if (id.kind === 'wallet') return id.address;
+	if (id.kind === 'github') return `github:${id.userId ?? id.login}`;
+	if (id.kind === 'ci') return `ci:${id.repo}`;
+	return id.handle;
 }
 
 // Project ids contain slashes (`github/owner/repo`) and are served at the root as a

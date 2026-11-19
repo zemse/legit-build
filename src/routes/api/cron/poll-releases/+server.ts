@@ -1,9 +1,9 @@
 import { json } from '@sveltejs/kit';
-import { sql } from 'drizzle-orm';
 import { env } from '$env/dynamic/private';
 import { db } from '$lib/server/db';
-import { projects, releases } from '$lib/server/db/schema';
-import { pollReleases } from '$lib/server/forge';
+import { projects } from '$lib/server/db/schema';
+import { dispatchRebuild } from '$lib/server/builds';
+import { refreshReleases } from '$lib/server/releases';
 import { expireStale } from '$lib/server/sessions';
 import type { RequestHandler } from './$types';
 
@@ -22,37 +22,15 @@ export const GET: RequestHandler = async ({ request }) => {
 
 	for (const p of all) {
 		try {
-			const polled = await pollReleases({ forge: p.forge, owner: p.owner, repo: p.repo });
-			if (polled.length === 0) continue;
-			const rows = polled.map((r) => ({
-				id: `${p.id}@${r.tag}`,
-				projectId: p.id,
-				tag: r.tag,
-				commit: r.commit,
-				name: r.name,
-				url: r.url,
-				prerelease: r.prerelease,
-				platforms: r.platforms,
-				publishedAt: r.publishedAt ? new Date(r.publishedAt) : null
-			}));
-			await db
-				.insert(releases)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: releases.id,
-					set: {
-						commit: sql`excluded.commit`,
-						platforms: sql`excluded.platforms`,
-						name: sql`excluded.name`,
-						url: sql`excluded.url`
-					}
-				});
-			summary[p.id] = rows.length;
+			const n = await refreshReleases(p);
+			if (n > 0) summary[p.id] = n;
 		} catch (e) {
 			errors[p.id] = e instanceof Error ? e.message : String(e);
 		}
 	}
 
 	const expired = await expireStale();
-	return json({ ok: true, polled: summary, expiredSessions: expired, errors });
+	// Heartbeat for the rebuild workflow, whose schedule GitHub pauses after 60 idle days.
+	const dispatch = await dispatchRebuild();
+	return json({ ok: true, polled: summary, expiredSessions: expired, dispatch, errors });
 };

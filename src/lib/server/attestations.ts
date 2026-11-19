@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { db } from './db';
 import { attestations } from './db/schema';
 import type { DecodedSubject } from '$lib/eas/schema';
@@ -50,6 +50,9 @@ export async function storeSubjects(p: StoreParams): Promise<number> {
 	return res.length;
 }
 
+/** Excludes legit.build CI rows: they never count toward independent agreement. */
+export const independent = ne(attestations.source, 'ci');
+
 /** Attestation counts keyed by `${project}@${version}` (landing shows the latest release's count). */
 export async function countByProjectVersion(): Promise<Record<string, number>> {
 	const rows = await db
@@ -59,6 +62,7 @@ export async function countByProjectVersion(): Promise<Record<string, number>> {
 			n: sql<number>`count(*)::int`
 		})
 		.from(attestations)
+		.where(independent)
 		.groupBy(attestations.project, attestations.version);
 	return Object.fromEntries(rows.map((r) => [`${r.project}@${r.version}`, r.n]));
 }
@@ -79,7 +83,7 @@ export async function getProjectAttestationSummary(
 			n: sql<number>`count(*)::int`
 		})
 		.from(attestations)
-		.where(eq(attestations.project, projectId))
+		.where(and(eq(attestations.project, projectId), independent))
 		.groupBy(attestations.version, attestations.osArch, attestations.artifactHash);
 
 	// version -> osArch -> hash -> count
@@ -129,7 +133,7 @@ export function toView(r: typeof attestations.$inferSelect): AttestationView {
 	};
 }
 
-/** Attestations for a release, matched by project + version==tag. */
+/** Independent attestations for a release, matched by project + version==tag. */
 export async function getReleaseAttestations(
 	projectId: string,
 	tag: string
@@ -137,7 +141,7 @@ export async function getReleaseAttestations(
 	const rows = await db
 		.select()
 		.from(attestations)
-		.where(and(eq(attestations.project, projectId), eq(attestations.version, tag)))
+		.where(and(eq(attestations.project, projectId), eq(attestations.version, tag), independent))
 		.orderBy(desc(attestations.createdAt));
 	return rows.map(toView);
 }

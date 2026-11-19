@@ -72,9 +72,48 @@ export interface GitHubIdentity {
 	keyType: 'gpg' | 'ssh' | 'oauth'; // oauth: signed in on legit.build, no key signature
 }
 
-export type Identity = WalletIdentity | TwitterIdentity | GitHubIdentity;
+/** legit.build's own automated rebuild in public GitHub Actions. Never an independent builder. */
+export interface CiIdentity {
+	kind: 'ci';
+	name: string; // "legit.build CI"
+	repo: string; // github.com/<owner>/<repo> that runs the workflow
+	workflow: string; // .github/workflows/rebuild.yml
+	runUrl: string;
+	commit: string; // recipe repo commit the run built with
+}
 
-export type AttestationSource = 'eas' | 'db' | 'github';
+export type Identity = WalletIdentity | TwitterIdentity | GitHubIdentity | CiIdentity;
+
+export type AttestationSource = 'eas' | 'db' | 'github' | 'ci';
+
+export type BuildRunKind = 'release' | 'canary';
+
+export type BuildRunStatus =
+	| 'queued'
+	| 'running'
+	| 'failed'
+	| 'built' // built, no official binary to compare against
+	| 'match' // matches the official binary (canary: matches the earlier build)
+	| 'mismatch' // differs from the official binary
+	| 'drift'; // canary: same release now builds to a different hash
+
+/** One CI rebuild as shown on release pages (GET /api/builds). */
+export interface BuildRunView {
+	id: string;
+	kind: BuildRunKind;
+	project: string;
+	tag: string;
+	osArch: OsArch;
+	recipeRepoCommit: string;
+	status: BuildRunStatus;
+	artifactHash: string | null;
+	officialHash: string | null;
+	runUrl: string | null;
+	logUrl: string | null;
+	error: string | null;
+	createdAt: string;
+	finishedAt: string | null;
+}
 
 /** A stored attestation, DB-issued (twitter) or wallet (EAS off-chain). */
 export interface AttestationView {
@@ -123,4 +162,11 @@ export interface ReleaseCard {
 	url: string | null;
 	targets: TargetSummary[];
 	totalAttestations: number;
+	ci: { osArch: OsArch; status: BuildRunStatus }[]; // legit.build CI, not counted above
+}
+
+/** A CI run on a release page, with how it compares to the independent builders. */
+export interface CiRunSummary extends BuildRunView {
+	agreeing: number; // distinct independent identities on the same hash and target
+	differing: number; // distinct independent identities on another hash, same target
 }

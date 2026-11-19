@@ -2,7 +2,7 @@
 	import NetworkAttestations from '$lib/components/NetworkAttestations.svelte';
 	import ContributeButton from '$lib/components/ContributeButton.svelte';
 	import IdentityPill from '$lib/components/IdentityPill.svelte';
-	import { releaseHref, shortHash, timeAgo } from '$lib/format';
+	import { ciStatus, releaseHref, shortHash, timeAgo } from '$lib/format';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 </script>
@@ -41,6 +41,14 @@
 						{/if}
 					</div>
 					<div class="flex items-center gap-3 text-xs text-zinc-500">
+						{#each c.ci as run (run.osArch)}
+							<span
+								class="rounded px-1.5 py-0.5 {ciStatus(run.status).cls}"
+								title="legit.build CI rebuild of {run.osArch}, not counted as an attestation"
+							>
+								CI: {ciStatus(run.status).label}
+							</span>
+						{/each}
 						<span>{c.totalAttestations} attestation{c.totalAttestations === 1 ? '' : 's'}</span>
 						<span>{c.publishedAt ? timeAgo(c.publishedAt) : ''}</span>
 					</div>
@@ -101,6 +109,56 @@
 			</span>
 		{/if}
 	</div>
+
+	{#if data.ci.length > 0}
+		<section class="mb-6 rounded-xl border border-amber-900/40 bg-amber-950/10 p-4">
+			<h2 class="text-sm font-medium text-amber-200">legit.build CI</h2>
+			<div class="mt-3 space-y-2">
+				{#each data.ci as run (run.id)}
+					{@const s = ciStatus(run.status)}
+					<div
+						class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-900/60 px-3 py-2"
+					>
+						<div class="flex items-center gap-3">
+							<span class="mono text-xs text-zinc-400">{run.osArch}</span>
+							<span class="rounded px-2 py-0.5 text-xs {s.cls}">{s.label}</span>
+							{#if run.runUrl}
+								<a
+									class="text-xs text-zinc-500 underline hover:text-zinc-300"
+									href={run.runUrl}
+									target="_blank"
+									rel="noopener">run</a
+								>
+							{/if}
+						</div>
+						<div class="flex items-center gap-2 text-xs">
+							{#if run.artifactHash}
+								<span class="mono text-sm text-zinc-300">{shortHash(run.artifactHash)}</span>
+								{#if run.status === 'mismatch' && run.officialHash}
+									<span class="text-red-400">official {shortHash(run.officialHash)}</span>
+								{/if}
+								{#if run.agreeing > 0}
+									<span class="text-emerald-400">
+										same as {run.agreeing} independent builder{run.agreeing === 1 ? '' : 's'}
+									</span>
+								{/if}
+								{#if run.differing > 0}
+									<span class="text-red-400">
+										differs from {run.differing} independent builder{run.differing === 1 ? '' : 's'}
+									</span>
+								{/if}
+							{:else if run.error}
+								<span class="max-w-md truncate text-zinc-500" title={run.error}>{run.error}</span>
+							{/if}
+						</div>
+					</div>
+				{/each}
+			</div>
+			<p class="mt-2 text-xs text-zinc-600">
+				Automated rebuild in public GitHub Actions. Not counted as an independent builder.
+			</p>
+		</section>
+	{/if}
 
 	<NetworkAttestations project={data.project.id} tag={data.release.tag} />
 
