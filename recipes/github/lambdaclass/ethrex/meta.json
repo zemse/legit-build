@@ -3,8 +3,8 @@
 	"artifactPath": "artifact/ethrex",
 	"osArch": ["linux/amd64"],
 	"toolchain": {
-		"rust": "1.93.0 (rust-toolchain.toml)",
-		"base": "ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11 (gcc 11.4.0 for vendored RocksDB; digest verified 2026-11-04)",
+		"rust": "pinned per tag (rust-toolchain.toml; 1.93.0 for v30.0.1), recorded in toolchainHash",
+		"base": "ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11 (digest verified 2026-11-04; gcc/clang/cmake from snapshot.ubuntu.com at max(tag commit time, image creation 2026-10-25), since the image libc6 3.15 rules out older snapshots)",
 		"note": "HOME forced to /home/runner so unremapped cargo/sysroot paths converge"
 	},
 	"reproducible": "full",
@@ -16,5 +16,5 @@
 	"ci": {
 		"enabled": false
 	},
-	"notes": "Verified bit-for-bit vs the published v30.0.1 ethrex-linux-x86_64. Reproduces once you replicate the CI env: Ubuntu 22.04 + rustc 1.93.0 + HOME=/home/runner (the release bakes unremapped /home/runner/.cargo paths; there is no --remap-path-prefix). The v30.0.1 tag and v30.0.1-rc.3 tag are the same commit, so the rc-rename does not matter. The l2 feature is off for this binary (no solc/SP1/RISC0)."
+	"notes": "Verified bit-for-bit vs the published v30.0.1 ethrex-linux-x86_64. Reproduces once you replicate the CI env: Ubuntu 22.04 + rustc 1.93.0 + HOME=/home/runner (the release bakes unremapped /home/runner/.cargo paths; there is no --remap-path-prefix). The v30.0.1 tag and v30.0.1-rc.3 tag are the same commit, so the rc-rename does not matter. The l2 feature is off for this binary (no solc/SP1/RISC0). That check used the live archive (2026-11-04); the snapshot pin has not been re-verified against the official binary yet, so keep ci.enabled off until it is."
 }

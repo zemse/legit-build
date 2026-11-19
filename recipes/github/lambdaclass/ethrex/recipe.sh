@@ -13,6 +13,10 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 # Ubuntu archive as of the tag's commit, so gcc/clang/cmake do not float with the live archive.
 git clone -q --depth 1 --branch "$TAG" --no-checkout --filter=tree:0 https://github.com/lambdaclass/ethrex "$WORK/meta"
 SNAP="$(TZ=UTC git -C "$WORK/meta" log -1 --format=%cd --date=format-local:%Y%m%dT%H%M%SZ)"
+# Never older than the image: libc6-dev/libssl-dev need the exact libc6/libssl3 it ships, and apt will not downgrade.
+docker pull -q --platform linux/amd64 "$IMG" >/dev/null
+IMG_SNAP="$(docker image inspect -f '{{.Created}}' "$IMG" | sed -E 's/[-:]//g; s/\..*$//; s/Z$//')Z"
+[[ "$SNAP" < "$IMG_SNAP" ]] && SNAP="$IMG_SNAP"
 mkdir -p "$WORK/tc"
 docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" bash -euo pipefail -c '
   export DEBIAN_FRONTEND=noninteractive
