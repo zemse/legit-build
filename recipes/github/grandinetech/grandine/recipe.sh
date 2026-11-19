@@ -17,4 +17,4 @@ cargo install cross --git https://github.com/cross-rs/cross --rev f86fd03bb70b4c
 cross build --bin grandine --target x86_64-unknown-linux-gnu --features default-networks --features tracing \
   --profile compact --workspace --exclude zkvm_host --exclude zkvm_guest_risc0 --exclude c_grandine --exclude csharp_grandine
 cp target/x86_64-unknown-linux-gnu/compact/grandine "$OUT/grandine"
-echo "toolchainHash=$(printf '%s' "rustc1.95.0(rust-toolchain.toml)|cross@f86fd03|ghcr.io/cross-rs/x86_64-unknown-linux-gnu:main(FLOATING)" | sha256sum | cut -d' ' -f1)"
+echo "toolchainHash=$(printf '%s' "rustc1.95.0(rust-toolchain.toml)|cross@f86fd03|ghcr.io/cross-rs/x86_64-unknown-linux-gnu:main(FLOATING)" | sha256sum | cut -d' ' -f1)"   # lint-allow: floating-tag upstream Cross.toml pins the cross image by :main; recorded as-is, target none
