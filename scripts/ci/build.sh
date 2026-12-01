@@ -44,7 +44,9 @@ TC="$(grep -E '^toolchainHash=' "$LOG" | tail -1 | cut -d= -f2 | tr -d '[:space:
 TC="${TC#sha256:}"
 [[ "$TC" =~ ^[0-9a-f]{64}$ ]] || die "recipe printed no toolchainHash=<sha256>"
 
-ENVIRONMENT="github-actions ${ImageOS:-local}/${ImageVersion:-unknown} $HOST_ARCH"
+# Runner CPU model: build scripts that probe the host CPU make hashes differ across runner types.
+CPU="$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//' || true)"
+ENVIRONMENT="github-actions ${ImageOS:-local}/${ImageVersion:-unknown} $HOST_ARCH${CPU:+ ($CPU)}"
 jq -n \
 	--arg project "$PROJECT" \
 	--arg tag "$TAG" \
