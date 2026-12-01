@@ -222,11 +222,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          pattern: ci-*
-          path: artifacts
+      # One directory per job, by name. download-artifact with a pattern unpacks a lone match
+      # straight into path, so artifacts/ci-<id> would not exist for a single-job run.
+      - name: Download build results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e -uo pipefail
+          while read -r id; do
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "ci-$id" -D "artifacts/ci-$id" ||
+              echo "::warning::no result artifact for job $id"
+          done < <(jq -r '.[].id' <<<"$JOBS")
+          find artifacts -type f 2>/dev/null
       - name: Collect provenance subjects
         id: subjects
         run: |
