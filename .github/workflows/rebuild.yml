@@ -148,7 +148,8 @@ jobs:
           fi
       - name: Build
         run: |
-          set -uo pipefail
+          # Actions runs bash with -e; this step records failures itself, so turn it off.
+          set +e -uo pipefail
           status=failed
           error=""
           official=""
@@ -255,7 +256,8 @@ jobs:
           BUILDER_TOKEN: ${{ secrets.BUILDER_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          # Actions runs bash with -e; rc tracks failures here, so turn it off.
+          set +e -uo pipefail
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
             --jq '[.artifacts[] | { name, id }]' || echo '[]')"
