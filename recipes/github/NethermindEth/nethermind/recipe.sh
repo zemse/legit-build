@@ -20,7 +20,9 @@ SDE="$(git log -1 --format=%ct)"          # commit date: deterministic across al
 docker build . -t legit-nethermind -f scripts/build/Dockerfile \
   --build-arg COMMIT_HASH="$CH" --build-arg SOURCE_DATE_EPOCH="$SDE"
 mkdir -p "$WORK/dist"
-docker run --rm --mount type=bind,source="$WORK/dist",target=/output legit-nethermind
+# The image's CMD copies as root; chown so the EXIT trap can remove it on Linux hosts.
+docker run --rm --mount type=bind,source="$WORK/dist",target=/output legit-nethermind \
+  sh -c "cp -r output/. /output && chown -R $(id -u):$(id -g) /output"
 cp "$WORK/dist/linux-x64/nethermind" "$OUT/nethermind"
 
 SDK="$(grep -m1 '^FROM ' scripts/build/Dockerfile)"

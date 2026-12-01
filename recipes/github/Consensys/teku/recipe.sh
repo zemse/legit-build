@@ -14,7 +14,8 @@ docker run --rm -v "$WORK/src":/w -w /w "$IMG" bash -euo pipefail -c '
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends git >/dev/null   # lint-allow: apt-snapshot git only, does not reach the artifact
   git config --global --add safe.directory /w
-  ./gradlew --no-daemon -x test -x convertRefTests distTar'
+  ./gradlew --no-daemon -x test -x convertRefTests distTar
+  chown -R '"$(id -u):$(id -g)"' /w   # root-owned files would make the EXIT trap fail on Linux hosts'
 cp "$WORK/src"/build/distributions/teku-*.tar.gz "$OUT/teku.tar.gz"
 JV=$(docker run --rm "$IMG" java -version 2>&1 | head -1)
 TC="$IMG|$JV|gradle(reproducibleFileOrder,preserveFileTimestamps=false)"

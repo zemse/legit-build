@@ -19,6 +19,7 @@ docker run --rm -v "$WORK/src":/w -w /w "$IMG" bash -euo pipefail -c '
   npx @chainsafe/caxa@3.0.6 --input . --output lodestar \
     -e "dashboards/**" -e "docs/**" -D \
     -p "pnpm clean:nm && pnpm install --frozen-lockfile --prod" \
-    -- "{{caxa}}/node_modules/.bin/node" "--max-old-space-size=8192" "{{caxa}}/packages/cli/bin/lodestar.js"'
+    -- "{{caxa}}/node_modules/.bin/node" "--max-old-space-size=8192" "{{caxa}}/packages/cli/bin/lodestar.js"
+  chown -R '"$(id -u):$(id -g)"' /w   # root-owned files would make the EXIT trap fail on Linux hosts'
 cp "$WORK/src/lodestar" "$OUT/lodestar"
 echo "toolchainHash=$(printf '%s' "$IMG|pnpm@11.0.0|caxa@3.0.6" | sha256sum | cut -d' ' -f1)"

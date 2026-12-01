@@ -18,7 +18,8 @@ docker run --rm -v "$WORK/src":/w -w /w "$IMG" bash -euo pipefail -c '
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends git >/dev/null   # lint-allow: apt-snapshot git only, does not reach the artifact
   git config --global --add safe.directory /w
-  ./gradlew -Prelease.releaseVersion='"$VER"' -Pversion='"$VER"' --no-daemon -x test -x :acceptance-tests:tests:assemble installDist'
+  ./gradlew -Prelease.releaseVersion='"$VER"' -Pversion='"$VER"' --no-daemon -x test -x :acceptance-tests:tests:assemble installDist
+  chown -R '"$(id -u):$(id -g)"' /w   # root-owned files would make the EXIT trap fail on Linux hosts'
 # the main application jar (reproducible across rebuilders); pick the besu-app jar for this version.
 JAR="$(find "$WORK/src" -path '*/install/besu/lib/*' -name 'besu-app-'"$VER"'.jar' 2>/dev/null | head -1)"
 [ -n "$JAR" ] || JAR="$(find "$WORK/src" -path '*/install/besu/lib/*' -name 'besu-'"$VER"'.jar' 2>/dev/null | head -1)"

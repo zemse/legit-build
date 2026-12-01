@@ -32,6 +32,7 @@ docker run --rm --platform linux/amd64 -v "$WORK/src":/w -w /w "$IMG" bash -euo 
   go run build/ci.go install -static ./cmd/geth
   gcc --version | head -1 > /w/.gcc
   dpkg-query -W -f='\${Version}' libc6-dev > /w/.libc
+  chown -R $(id -u):$(id -g) /w   # root-owned files would make the EXIT trap fail on Linux hosts
 "
 cp "$WORK/src/build/bin/geth" "$OUT/geth"
 
