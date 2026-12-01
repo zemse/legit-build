@@ -10,6 +10,14 @@ OUT="$PWD/artifact"; mkdir -p "$OUT"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 git clone --depth 1 --branch "$TAG" https://github.com/sigp/lighthouse "$WORK/src"
 cd "$WORK/src"
+# Before v8.3.3 the script lacks safe.directory: on a Linux host root cannot read the checkout's git,
+# so build.rs drops the commit hash from the version string and the binary differs. Add v8.3.3's line.
+if ! grep -q 'safe.directory' scripts/ci/build-linux.sh; then
+  awk '{ print } / libclang-dev$/ { print "    git config --global --add safe.directory /lighthouse" }' \
+    scripts/ci/build-linux.sh > build-linux.sh.tmp
+  grep -q 'safe.directory' build-linux.sh.tmp || { echo "ERROR: could not patch build-linux.sh" >&2; exit 4; }
+  cat build-linux.sh.tmp > scripts/ci/build-linux.sh && rm build-linux.sh.tmp
+fi
 # Exactly what release.yml runs for the x86_64 linux row (features auto-prepend 'portable').
 scripts/ci/build-linux.sh lighthouse maxperf gnosis,slasher-lmdb,slasher-mdbx,slasher-redb,beacon-node-leveldb,beacon-node-redb
 cp target/x86_64-unknown-linux-gnu/maxperf/lighthouse "$OUT/lighthouse"
