@@ -20,6 +20,7 @@ SNAP="$(TZ=UTC git -C "$WORK/src" log -1 --format=%cd --date=format-local:%Y%m%d
 
 docker run --rm --platform linux/amd64 -v "$WORK/src":/w -w /w "$IMG" bash -euo pipefail -c "
   export DEBIAN_FRONTEND=noninteractive
+  echo 'Acquire::Retries \"10\";' > /etc/apt/apt.conf.d/80-retries   # snapshot.ubuntu.com returns transient 503s
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends ca-certificates >/dev/null
   sed -i -E 's#^URIs: http://(archive|security).ubuntu.com/ubuntu/#URIs: https://snapshot.ubuntu.com/ubuntu/${SNAP}/#' /etc/apt/sources.list.d/ubuntu.sources

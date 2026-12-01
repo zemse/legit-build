@@ -20,6 +20,7 @@ IMG_SNAP="$(docker image inspect -f '{{.Created}}' "$IMG" | sed -E 's/[-:]//g; s
 mkdir -p "$WORK/tc"
 docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" bash -euo pipefail -c '
   export DEBIAN_FRONTEND=noninteractive
+  echo "Acquire::Retries \"10\";" > /etc/apt/apt.conf.d/80-retries   # snapshot.ubuntu.com returns transient 503s
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends ca-certificates >/dev/null
   sed -i -E "s#^deb http://(archive|security).ubuntu.com/ubuntu/#deb https://snapshot.ubuntu.com/ubuntu/'"$SNAP"'/#" /etc/apt/sources.list
