@@ -43,7 +43,7 @@ Phase 0, recipes (before any automation, else the bot drifts like geth did)
 
 - [x] ethrex: pin apt to snapshot.ubuntu.com at tag commit time (gcc/clang/cmake float today).
       Floored at the image date (older snapshots break on libc6-dev). Official match not re-verified.
-- [ ] ethrex: rebuild v30.0.1 + v31.0.0 with the pin, compare to the release binary, then `ci.enabled`.
+- [x] ethrex: rebuild with the pin, compare to the release binary, then `ci.enabled`. v30.0.1 + v33.0.0 matched on CI.
 - [x] teku, besu: no pin after all. Only `git`, never reaches the jar, and an old snapshot breaks on
       perl-base. `lint-allow` on the apt line.
 - [x] reth: derive RUST_TOOLCHAIN per tag instead of a hand-passed value.
@@ -81,6 +81,15 @@ Phase 2, workflow (geth + nethermind only, manual dispatch first)
 Phase 3, rollout
 
 - [ ] Add one client at a time: rebuild its last known-good release first, require the recorded hash.
+      On: geth, nethermind, ethrex, besu (each matched official on CI). Lighthouse stays off, see below.
+      Next candidates target rebuilders (reth, teku, prysm): no official hash, so CI can only record `built`.
+- [ ] Lighthouse: same recipe + tag gave two hashes on CI (v8.3.2: mismatch once, match once), so the build
+      varies by runner. Suspect host CPU probing (runners mix Xeon/EPYC; CPU now in `environment`). Issue #3.
+- [ ] Retry failed release builds. The planner treats `failed` as done, so a transient error (snapshot.ubuntu.com
+      503 on ethrex v31/v32) leaves that release unattested until a manual dispatch. Needs an attempts count
+      (migration) so a deterministic failure is not rebuilt every 15 min.
+- [ ] The scheduled trigger had not fired ~2h after REBUILD_AUTO; repository_dispatch planned correctly.
+      Confirm a `schedule` event run appears.
 - [ ] linux/arm64 on `ubuntu-24.04-arm` for JVM clients; no darwin (no Docker on macOS runners).
 - [ ] Non-converging (nimbus x2, grandine, lodestar): build, record as expected divergence.
 

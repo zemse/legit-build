@@ -15,5 +15,5 @@
 	"ci": {
 		"enabled": false
 	},
-	"notes": "Verified bit-for-bit vs the published v8.3.2 x86_64 release binary. Everything is frozen by the Docker image digest (rustc 1.99.0, gcc 13.3.0, LLD) plus a fixed in-container workdir /lighthouse and CARGO_HOME. No SOURCE_DATE_EPOCH needed; nothing in the dep graph bakes a wall-clock value. Caveat: the image installs cmake/clang via apt at build time, so re-pin if the bookworm gcc/clang moves."
+	"notes": "Verified bit-for-bit vs the published v8.3.2 x86_64 release binary. Everything is frozen by the Docker image digest (rustc 1.99.0, gcc 13.3.0, LLD) plus a fixed in-container workdir /lighthouse and CARGO_HOME. No SOURCE_DATE_EPOCH needed; nothing in the dep graph bakes a wall-clock value. Caveat: the image installs cmake/clang via apt at build time, so re-pin if the bookworm gcc/clang moves. CI (GitHub Actions, 2026-12-01): v8.3.3 matched; v8.3.2 mismatched once and matched once with the same recipe, so the build varies by runner (suspect host CPU probing, issue #3). Keep ci.enabled off until that input is pinned."
 }
