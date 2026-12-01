@@ -11,7 +11,7 @@
 
 ## Blocked on you (external accounts / funds I can't provide)
 
-- [ ] **GITHUB_TOKEN in Vercel** so the daily cron backfills all 11 projects (the 6 consensus
+- [x] **GITHUB_TOKEN in Vercel** so the daily cron backfills all 11 projects (the 6 consensus
       clients hit the unauthenticated rate limit; Vercel's shared egress IPs make unauthenticated
       polling unreliable). Create a fine-grained read-only PAT and:
       `printf '%s' <token> | vercel env add GITHUB_TOKEN production` (repeat preview/development),
@@ -55,25 +55,28 @@ Phase 0, recipes (before any automation, else the bot drifts like geth did)
 
 Phase 1, server
 
-- [ ] `build_runs` table: project, tag, osArch, recipeRepoCommit, status (queued/running/match/mismatch/
+- [x] `build_runs` table: project, tag, osArch, recipeRepoCommit, status (queued/running/match/mismatch/
       diverged/failed), artifactHash, officialHash, runUrl, logUrl, error, timestamps. Unique on the first four.
-      Code + migration 0002 landed; `pnpm db:migrate` not run.
-- [ ] `POST /api/builds/plan` (Bearer BUILDER_TOKEN): refresh releases, return + claim pending jobs.
+      Migration 0002 applied to Neon 2026-12-01.
+- [x] `POST /api/builds/plan` (Bearer BUILDER_TOKEN): refresh releases, return + claim pending jobs.
       Scope: non-prerelease, published after go-live; older via manual dispatch. Validate tag charset.
-- [ ] `POST /api/builds/report`: store run, upload result as attester `ci:legit.build`, source `ci`.
-      Plan/report landed (attester `ci:github.com/<BUILDER_REPO>`); untested against a live DB.
+- [x] `POST /api/builds/report`: store run, upload result as attester `ci:legit.build`, source `ci`.
+      Attester `ci:github.com/<BUILDER_REPO>`. Verified live: geth v1.17.9 run 46592699363 -> match row.
 - [ ] UI: "legit.build CI" badge, official-binary verdict, run link; CI excluded from independent count.
-      Landed, builds; not looked at with real rows.
+      Release page text shows "legit.build CI" + "matches official" for geth v1.17.9; not reviewed visually.
 - [x] Copy: llms.txt / about say "we do not run builds"; update.
 
 Phase 2, workflow (geth + nethermind only, manual dispatch first)
 
-- [ ] `.github/workflows/rebuild.yml`: permissions contents:read, tag passed via env (no `${{ }}` in run),
+- [x] `.github/workflows/rebuild.yml`: permissions contents:read, tag passed via env (no `${{ }}` in run),
       free-disk step, per-job timeout, concurrency group per project@tag@arch, log uploaded as artifact.
-      Landed (server claim replaces per-target concurrency); never run on GitHub.
+      Server claim replaces per-target concurrency. BUILDER_TOKEN set (Vercel prod + repo secret).
 - [x] Official hash: download release asset, extract, hash, compare.
-- [ ] Turn on schedule after 3 clean manual runs: set repo variable `REBUILD_AUTO=true`
-      (schedule, heartbeat and canary no-op until then).
+- [x] Turn on schedule after 3 clean manual runs: set repo variable `REBUILD_AUTO=true`
+      (schedule, heartbeat and canary no-op until then). On since 2026-12-01 after geth v1.17.9,
+      nethermind 2.2.2, geth v1.17.10 all matched the official binary.
+- [ ] `GITHUB_DISPATCH_TOKEN` in Vercel (fine-grained PAT, Contents read/write on zemse/legit-build) for the
+      daily heartbeat; without it GitHub pauses the schedule after 60 days with no repo activity.
 
 Phase 3, rollout
 
