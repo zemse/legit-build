@@ -88,8 +88,8 @@ Phase 3, rollout
 - [ ] Retry failed release builds. The planner treats `failed` as done, so a transient error (snapshot.ubuntu.com
       503 on ethrex v31/v32) leaves that release unattested until a manual dispatch. Needs an attempts count
       (migration) so a deterministic failure is not rebuilt every 15 min.
-- [ ] The scheduled trigger had not fired ~2h after REBUILD_AUTO; repository_dispatch planned correctly.
-      Confirm a `schedule` event run appears.
+- [x] The scheduled trigger had not fired ~2h after REBUILD_AUTO; fired after disable/enable of the workflow.
+      First `schedule` run 2026-12-02 (run 46829638696) planned zero jobs, as expected.
 - [ ] linux/arm64 on `ubuntu-24.04-arm` for JVM clients; no darwin (no Docker on macOS runners).
 - [ ] Non-converging (nimbus x2, grandine, lodestar): build, record as expected divergence.
 
