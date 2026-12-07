@@ -368,3 +368,15 @@ jobs:
             esac
           done < <(jq -c '.[]' <<<"$JOBS")
           exit "$rc"
+
+  # GitHub suspends schedules after 60 days without repo activity; enabling the workflow resets that.
+  keepalive:
+    if: github.event.schedule == '0 6 * * 1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/rebuild.yml/enable"

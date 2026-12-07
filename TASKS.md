@@ -75,8 +75,8 @@ Phase 2, workflow (geth + nethermind only, manual dispatch first)
 - [x] Turn on schedule after 3 clean manual runs: set repo variable `REBUILD_AUTO=true`
       (schedule, heartbeat and canary no-op until then). On since 2026-12-01 after geth v1.17.9,
       nethermind 2.2.2, geth v1.17.10 all matched the official binary.
-- [ ] `GITHUB_DISPATCH_TOKEN` in Vercel (fine-grained PAT, Contents read/write on zemse/legit-build) for the
-      daily heartbeat; without it GitHub pauses the schedule after 60 days with no repo activity.
+- [x] Keep the schedule alive past 60 idle days: weekly `keepalive` job re-enables the workflow with
+      GITHUB_TOKEN (actions: write), so no PAT is needed. `GITHUB_DISPATCH_TOKEN` (daily Vercel heartbeat) stays optional.
 
 Phase 3, rollout
 
