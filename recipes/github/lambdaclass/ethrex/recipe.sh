@@ -7,6 +7,8 @@
 set -euo pipefail
 command -v docker >/dev/null || { echo "ERROR: docker required" >&2; exit 3; }
 TAG="${1:?usage: recipe.sh <tag>}"
+# jemalloc bakes in the build host's virtual address bits (cpuid); upstream CI hosts give 48 or 57.
+LG_VADDR="${LG_VADDR:-48}"; [[ "$LG_VADDR" =~ ^(48|57)$ ]] || { echo "ERROR: LG_VADDR must be 48 or 57" >&2; exit 2; }
 IMG="ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11"   # verified 2026-11-04 (gcc 11.4.0; ethrex reproduced bit-for-bit)
 OUT="$PWD/artifact"; mkdir -p "$OUT"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
@@ -27,7 +29,7 @@ docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" b
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends curl git build-essential pkg-config libssl-dev cmake clang libclang-dev protobuf-compiler >/dev/null
   export HOME=/home/runner CARGO_HOME=/home/runner/.cargo RUSTUP_HOME=/home/runner/.rustup
-  export JEMALLOC_SYS_WITH_LG_VADDR=57   # else jemalloc configure reads it from host cpuid (AMD runners give 48)
+  export JEMALLOC_SYS_WITH_LG_VADDR='"$LG_VADDR"'
   mkdir -p /home/runner/work/ethrex && cd /home/runner/work/ethrex
   git config --global --add safe.directory "*"
   git clone --depth 1 --branch '"$TAG"' --recurse-submodules https://github.com/lambdaclass/ethrex ethrex
@@ -37,5 +39,5 @@ docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" b
   cargo build --release --bin ethrex    # .cargo/config.toml rustflags (target-cpu=x86-64-v3) apply
   cp target/release/ethrex /out/ethrex
   { rustc --version; gcc --version | head -1; clang --version | head -1; cmake --version | head -1; } > /tc/versions'
-TC="$IMG|snapshot=$SNAP|$(tr '\n' '|' < "$WORK/tc/versions")HOME=/home/runner|x86-64-v3|lg-vaddr=57"
+TC="$IMG|snapshot=$SNAP|$(tr '\n' '|' < "$WORK/tc/versions")HOME=/home/runner|x86-64-v3|lg-vaddr=$LG_VADDR"
 echo "toolchainHash=$(printf '%s' "$TC" | sha256sum | cut -d' ' -f1)"
