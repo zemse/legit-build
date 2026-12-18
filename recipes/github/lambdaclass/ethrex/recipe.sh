@@ -27,6 +27,7 @@ docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" b
   apt-get update >/dev/null
   apt-get install -y --no-install-recommends curl git build-essential pkg-config libssl-dev cmake clang libclang-dev protobuf-compiler >/dev/null
   export HOME=/home/runner CARGO_HOME=/home/runner/.cargo RUSTUP_HOME=/home/runner/.rustup
+  export JEMALLOC_SYS_WITH_LG_VADDR=57   # else jemalloc configure reads it from host cpuid (AMD runners give 48)
   mkdir -p /home/runner/work/ethrex && cd /home/runner/work/ethrex
   git config --global --add safe.directory "*"
   git clone --depth 1 --branch '"$TAG"' --recurse-submodules https://github.com/lambdaclass/ethrex ethrex
@@ -36,5 +37,5 @@ docker run --rm --platform linux/amd64 -v "$OUT":/out -v "$WORK/tc":/tc "$IMG" b
   cargo build --release --bin ethrex    # .cargo/config.toml rustflags (target-cpu=x86-64-v3) apply
   cp target/release/ethrex /out/ethrex
   { rustc --version; gcc --version | head -1; clang --version | head -1; cmake --version | head -1; } > /tc/versions'
-TC="$IMG|snapshot=$SNAP|$(tr '\n' '|' < "$WORK/tc/versions")HOME=/home/runner|x86-64-v3"
+TC="$IMG|snapshot=$SNAP|$(tr '\n' '|' < "$WORK/tc/versions")HOME=/home/runner|x86-64-v3|lg-vaddr=57"
 echo "toolchainHash=$(printf '%s' "$TC" | sha256sum | cut -d' ' -f1)"

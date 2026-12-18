@@ -11,7 +11,10 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 git clone --depth 1 --branch "$TAG" https://github.com/sigp/lighthouse "$WORK/src"
 cd "$WORK/src"
 # Exactly what release.yml runs for the x86_64 linux row (features auto-prepend 'portable').
+# jemalloc configure reads LG_VADDR from host cpuid (AMD runners give 48), so pin it.
+perl -pi -e 's/^env_args=\(\)$/env_args=(-e JEMALLOC_SYS_WITH_LG_VADDR=57)/' scripts/ci/build-linux.sh
+grep -q 'JEMALLOC_SYS_WITH_LG_VADDR=57' scripts/ci/build-linux.sh || { echo "ERROR: could not pin LG_VADDR" >&2; exit 5; }
 scripts/ci/build-linux.sh lighthouse maxperf gnosis,slasher-lmdb,slasher-mdbx,slasher-redb,beacon-node-leveldb,beacon-node-redb
 cp target/x86_64-unknown-linux-gnu/maxperf/lighthouse "$OUT/lighthouse"
 IMG="$(grep -hoE 'rust:[0-9.]+-bookworm@sha256:[0-9a-f]{64}' scripts/ci/*.sh 2>/dev/null | head -1)"
-echo "toolchainHash=$(printf '%s' "${IMG:-rust-pinned-image}|profile=maxperf|x86_64-unknown-linux-gnu" | sha256sum | cut -d' ' -f1)"
+echo "toolchainHash=$(printf '%s' "${IMG:-rust-pinned-image}|profile=maxperf|x86_64-unknown-linux-gnu|lg-vaddr=57" | sha256sum | cut -d' ' -f1)"
