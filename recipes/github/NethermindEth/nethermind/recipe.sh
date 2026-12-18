@@ -17,7 +17,9 @@ CH="$(git rev-parse HEAD)"
 SDE="$(git log -1 --format=%ct)"          # commit date: deterministic across all rebuilders
 
 # scripts/build/Dockerfile is FROM mcr.microsoft.com/dotnet/sdk:10.0.403-resolute@sha256:b836e4...
-docker build . -t legit-nethermind -f scripts/build/Dockerfile \
+# NuGetAudit off: an advisory published after the release fails restore (warnings are errors). It only reports.
+awk '/^RUN / && !d { print "ENV NuGetAudit=false"; d=1 } 1' scripts/build/Dockerfile |
+docker build . -t legit-nethermind -f - \
   --build-arg COMMIT_HASH="$CH" --build-arg SOURCE_DATE_EPOCH="$SDE"
 mkdir -p "$WORK/dist"
 # The image's CMD copies as root; chown so the EXIT trap can remove it on Linux hosts.
