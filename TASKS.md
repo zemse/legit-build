@@ -83,11 +83,31 @@ Phase 3, rollout
 - [ ] Add one client at a time: rebuild its last known-good release first, require the recorded hash.
       On: geth, nethermind, ethrex, besu (each matched official on CI). Lighthouse stays off, see below.
       Next candidates target rebuilders (reth, teku, prysm): no official hash, so CI can only record `built`.
-- [ ] Lighthouse: same recipe + tag gave two hashes on CI (v8.3.2: mismatch once, match once), so the build
-      varies by runner. Suspect host CPU probing (runners mix Xeon/EPYC; CPU now in `environment`). Issue #3.
-- [ ] Retry failed release builds. The planner treats `failed` as done, so a transient error (snapshot.ubuntu.com
+- [ ] IN PROGRESS (paused 2026-12-18): jemalloc LG_VADDR makes ethrex + lighthouse hashes vary by host.
+      tikv-jemalloc-sys `configure` reads virtual address bits from host cpuid (leaf 0x80000008) and bakes
+      LG_VADDR in. Upstream release CI also runs on mixed hosts, so each official binary carries 48 or 57.
+      Evidence: ethrex v34.0.0 official = 57 (matched on Xeon 8573C unpinned and pinned 57, mismatched on
+      EPYC 7763 unpinned). Pinning 57 broke ethrex v33.0.0 (EPYC 9V74), lighthouse v8.3.2 (EPYC 9V74),
+      lighthouse v8.3.3 (Xeon 6973P-C), so those officials are presumably 48.
+      Recipes now take `LG_VADDR` env (default 48, allowed 48|57), passed as JEMALLOC_SYS_WITH_LG_VADDR.
+      Next:
+      1. Check verification runs 50299940406 50299925842 50299912111 (ethrex v33, lighthouse v8.3.2, v8.3.3
+         at 48). Expect all `match` regardless of CPU (CPU is in result `environment`). If not, theory is wrong.
+      2. ethrex v34.0.0 needs LG_VADDR=57; its build_runs row currently says match from the 57 run.
+      3. Make CI handle per-release variance: e.g. meta.json `ci.variants: [{"LG_VADDR":"48"},{"LG_VADDR":"57"}]`,
+         and build.sh/rebuild.yml rebuild with the next variant on mismatch. Record the variant in toolchainHash
+         (already done: `lg-vaddr=N`). Then close #6 (ethrex v34) and #3 (lighthouse), enable lighthouse CI.
+      4. Other jemalloc users (reth uses tikv-jemallocator too) will need the same.
+- [ ] Rebuild results for a tag overwrite one build_runs row (unique per release), so history of mismatch then
+      match is lost; only issues keep it.
+- [ ] Retry failed release builds. Seen 2026-12-15: besu 26.12.0 failed on Maven Central 429 (rerun matched). The planner treats `failed` as done, so a transient error (snapshot.ubuntu.com
       503 on ethrex v31/v32) leaves that release unattested until a manual dispatch. Needs an attempts count
       (migration) so a deterministic failure is not rebuilt every 15 min.
+- [ ] Schedule fires every 6 to 22 h, not 15 min (GitHub best effort). GITHUB_DISPATCH_TOKEN (daily Vercel
+      heartbeat) still optional and unset: needs a fine-grained PAT, Contents rw on zemse/legit-build, created
+      by the user (the debug Chrome profile is not signed in to GitHub).
+- [x] Nethermind canary failed 2026-12-14: NuGet audit advisory published after 2.3.0 (NU1903 as error).
+      Recipe sets NuGetAudit=false; 2.3.0 rebuild matched official. Issue #7 closed.
 - [x] The scheduled trigger had not fired ~2h after REBUILD_AUTO; fired after disable/enable of the workflow.
       First `schedule` run 2026-12-02 (run 46829638696) planned zero jobs, as expected.
 - [ ] linux/arm64 on `ubuntu-24.04-arm` for JVM clients; no darwin (no Docker on macOS runners).
