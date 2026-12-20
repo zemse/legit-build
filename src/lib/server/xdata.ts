@@ -5,7 +5,7 @@ import { xFollowing } from './db/schema';
 
 /**
  * Public X data reads (following lists, posts). Two interchangeable providers:
- * twitterapi.io first, ScrapeBadger as the fallback when the first fails.
+ * The selected primary runs first, then ScrapeBadger on failure.
  */
 
 export const MAX_FOLLOWING = 1000;
@@ -34,7 +34,11 @@ interface Provider {
 }
 
 async function getJson(url: string, headers: Record<string, string>): Promise<unknown> {
-	const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+	const res = await fetch(url, {
+		headers,
+		redirect: 'error',
+		signal: AbortSignal.timeout(TIMEOUT_MS)
+	});
 	if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
 	return res.json();
 }
@@ -42,42 +46,57 @@ async function getJson(url: string, headers: Record<string, string>): Promise<un
 type Obj = Record<string, unknown>;
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 
-const twitterApiIo: Provider = {
-	name: 'twitterapi.io',
-	enabled: () => !!env.TWITTERAPI_IO_KEY,
-	async following(handle, max) {
-		const h = { 'x-api-key': env.TWITTERAPI_IO_KEY ?? '' };
-		const ids: string[] = [];
-		let cursor = '';
-		for (;;) {
-			const q = new URLSearchParams({ userName: handle, pageSize: '200' });
-			if (cursor) q.set('cursor', cursor);
-			const d = (await getJson(`https://api.twitterapi.io/twitter/user/followings?${q}`, h)) as Obj;
-			if (d.status && d.status !== 'success') throw new Error(`twitterapi.io: ${str(d.msg)}`);
-			for (const u of (d.followings as Obj[] | undefined) ?? []) ids.push(str(u.id));
-			if (ids.length >= max) return { ids: ids.slice(0, max), truncated: true };
-			if (!d.has_next_page || !d.next_cursor) return { ids, truncated: false };
-			cursor = str(d.next_cursor);
-		}
-	},
-	async post(id) {
-		const h = { 'x-api-key': env.TWITTERAPI_IO_KEY ?? '' };
-		const q = new URLSearchParams({ tweet_ids: id });
-		const d = (await getJson(`https://api.twitterapi.io/twitter/tweets?${q}`, h)) as Obj;
-		if (d.status && d.status !== 'success') throw new Error(`twitterapi.io: ${str(d.msg)}`);
-		const t = ((d.tweets as Obj[] | undefined) ?? [])[0];
-		return t ? fromTwitterApiIo(t) : null;
-	},
-	async search(query) {
-		const h = { 'x-api-key': env.TWITTERAPI_IO_KEY ?? '' };
-		const q = new URLSearchParams({ query, queryType: 'Latest' });
-		const d = (await getJson(
-			`https://api.twitterapi.io/twitter/tweet/advanced_search?${q}`,
-			h
-		)) as Obj;
-		return ((d.tweets as Obj[] | undefined) ?? []).map(fromTwitterApiIo);
+function primary(): Provider {
+	const useBlipbird = env.X_READ_PROVIDER === 'blipbird';
+	const origin = useBlipbird ? 'https://api.blipbird.com' : 'https://api.twitterapi.io';
+	const key = useBlipbird ? env.BLIPBIRD_API_KEY : env.TWITTERAPI_IO_KEY;
+
+	async function read(path: string, params: URLSearchParams): Promise<Obj> {
+		const data = (await getJson(`${origin}/twitter/${path}?${params}`, {
+			'x-api-key': key ?? ''
+		})) as Obj;
+		if (data.status && data.status !== 'success') throw new Error('X read failed');
+		return data;
 	}
-};
+
+	return {
+		name: useBlipbird ? 'blipbird' : 'twitterapi.io',
+		enabled: () => !!key?.trim(),
+		async following(handle, max) {
+			const ids = new Set<string>();
+			const seen = new Set<string>();
+			let cursor = '';
+			for (;;) {
+				const q = new URLSearchParams({ userName: handle, pageSize: '200' });
+				if (cursor) q.set('cursor', cursor);
+				const d = await read('user/followings', q);
+				if (!Array.isArray(d.followings)) throw new Error('Missing followings');
+				for (const user of d.followings) {
+					if (user?.id) ids.add(str(user.id));
+					if (ids.size >= max) return { ids: [...ids], truncated: true };
+				}
+				if (!d.has_next_page) return { ids: [...ids], truncated: false };
+				cursor = str(d.next_cursor);
+				if (!cursor || seen.has(cursor)) throw new Error('Invalid followings cursor');
+				// Do not spend indefinitely on empty pages with changing cursors.
+				if (useBlipbird && seen.size >= 24) throw new Error('Followings page limit reached');
+				seen.add(cursor);
+			}
+		},
+		async post(id) {
+			const d = await read('tweets', new URLSearchParams({ tweet_ids: id }));
+			if (!Array.isArray(d.tweets)) throw new Error('Missing tweets');
+			const t = d.tweets.find((tweet) => str(tweet?.id) === id);
+			return t ? fromTwitterApiIo(t) : null;
+		},
+		async search(query) {
+			const q = new URLSearchParams({ query, queryType: 'Latest' });
+			const d = await read('tweet/advanced_search', q);
+			if (!Array.isArray(d.tweets)) throw new Error('Missing tweets');
+			return d.tweets.map(fromTwitterApiIo);
+		}
+	};
+}
 
 function fromTwitterApiIo(t: Obj): XPost {
 	const a = (t.author as Obj | undefined) ?? {};
@@ -140,12 +159,10 @@ function fromScrapeBadger(t: Obj): XPost {
 	};
 }
 
-const PROVIDERS = [twitterApiIo, scrapeBadger];
-
 /** Run `fn` against each configured provider in order until one succeeds. */
 async function withFallback<T>(fn: (p: Provider) => Promise<T>): Promise<T> {
 	const errors: string[] = [];
-	for (const p of PROVIDERS) {
+	for (const p of [primary(), scrapeBadger]) {
 		if (!p.enabled()) continue;
 		try {
 			return await fn(p);
